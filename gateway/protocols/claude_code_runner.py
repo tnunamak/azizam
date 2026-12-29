@@ -358,13 +358,14 @@ def _check_turns(turns: list[tuple[str, str]], param: str) -> None:
     if not turns or turns[-1][0] not in (*_USER_ROLES, "result"):
         raise RequestError("plan_input_required", "The conversation must end with a user message.", param=param)
     if turns[-1][0] == _USER_PARTS:
-        # The message to answer now: its caller hears about a picture that cannot be sent. In an older one it is a mark.
+        # The message to answer now: its caller hears about a picture that cannot be sent. In an older one it is a mark,
+        # and so is one that proves to be cut off when every pixel is read.
         pictures = [part for part in _user_fragments(turns[-1][1]) if isinstance(part, tuple)]
         part = {"type": "image_url"}
         if any(block is None and name.startswith("file") for name, block in pictures):
             raise RequestError("plan_unsupported_content", "The file is not a PDF.", param=param)
         if any(block is None for _, block in pictures):
-            raise _refused_part(part, param=param, why="is not a whole JPEG, PNG, GIF or WebP file of at most "
+            raise _refused_part(part, param=param, why="is not a JPEG, PNG, GIF or WebP file of at most "
                                 f"{_MAX_ONE_IMAGE_BYTES // 1024 ** 2} MB and {_MAX_REPLAY_IMAGE_SIDE} pixels a side")
         if len(pictures) > _MAX_SENT_PICTURES or sum(map(_picture_size, pictures)) > _MAX_SENT_IMAGE_BYTES:
             raise _refused_part(part, param=param, why=f"is one too many: a message holds at most {_MAX_SENT_PICTURES} "
@@ -508,6 +509,8 @@ _MAX_REPLAY_IMAGE_SIDE = 8000
 _MAX_REPLAY_IMAGE_PIXELS = 25_000_000
 # The service names the picture when a picture is what it refuses. A chat that is too long is refused with the same code.
 _REFUSED_PICTURE = re.compile(r"\bimages?\b", re.IGNORECASE)
+# The service cannot open the address of a picture. An address can die later, while a session still holds it.
+_DEAD_ADDRESS = re.compile(r"\bunable to download\b", re.IGNORECASE)
 _TOO_LONG = re.compile(r"\btoo (?:long|large|many)\b", re.IGNORECASE)
 
 
@@ -608,12 +611,23 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
             continue
         pictures += 1
         address = part["image_url"]["url"]
+        head, comma, data = address.partition(",")
+        labels = head.lower().split(";")
+        if comma and labels[-1] == "base64":  # "DATA:image/PNG;charset=utf-8;BASE64," is a picture too
+            address = f"{labels[0]};base64,{data}"
+            part = {**part, "image_url": {"url": address}}
         if address.lower().startswith("https://"):
             fragments.append((f"picture {pictures}", {"type": _PICTURE_BLOCK, "source": {"type": "url", "url": address}}))
         else:
             fits = len(address) <= _MAX_ONE_IMAGE_BYTES + 128
             fragments.append((f"picture {pictures}", _replay_picture(part, _MAX_ONE_IMAGE_BYTES) if fits else None))
     return fragments
+
+
+def _addresses(turns: list[tuple[str, str]]) -> list[str]:
+    """The digest of each picture that these turns give by its web address."""
+    return [_picture_digest(part[1]) for role, text in turns if role == _USER_PARTS for part in _user_fragments(text)
+            if isinstance(part, tuple) and part[1] is not None and part[1]["source"]["type"] == "url"]
 
 
 def _picture_content(block: Mapping[str, Any]) -> str:
@@ -970,6 +984,7 @@ class _Run:
                         yield item
                 return
             fresh, pictures = False, True
+            addresses = await asyncio.to_thread(_addresses, self._payload["turns"])
             while True:
                 attempt = await self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
                 outcome = None
@@ -987,6 +1002,10 @@ class _Run:
                     fresh = True
                 elif outcome == "pictures_refused" and pictures:
                     pictures = False
+                elif outcome == "address_dead" and addresses:
+                    # Perhaps an older one, in the session: a new session, with a mark in the place of each address.
+                    self._runner._refused_pictures.add(attempt.conversation, addresses)
+                    addresses, fresh = [], True
                 elif outcome is not None:
                     yield self._failed("runner_session_lost")
                     return
@@ -1193,6 +1212,10 @@ class _Run:
                     status = event.get("api_error_status")
                     code = error_code or ("rate_limit" if rate_limited else None) or {
                         429: "rate_limit", 401: "authentication_failed", 400: "invalid_request"}.get(status) or "runner_exited"
+                    if status == 400 and not self._opened and not self._continuation \
+                            and _DEAD_ADDRESS.search(str(event.get("result") or "")):
+                        yield "address_dead"
+                        return
                     if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation:
                         said = str(event.get("result") or "")
                         if _REFUSED_PICTURE.search(said) and not _TOO_LONG.search(said):
