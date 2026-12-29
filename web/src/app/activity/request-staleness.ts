@@ -7,6 +7,7 @@ export function staleWords(
   status: string | undefined,
   updatedAt: number | string | null | undefined,
   now: number,
+  { locale, timeZone }: { locale?: string; timeZone?: string } = {},
 ): string | null {
   const judged = status === "stale_incomplete";
   if ((!judged && !["accepted", "running", "in_progress"].includes(status ?? "")) ||
@@ -23,8 +24,9 @@ export function staleWords(
   const date = new Date(time);
   if (!Number.isFinite(date.getTime()) || (!judged && now - time < STALE_AFTER_MS)) return null;
 
-  return "No update since " + date.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const day = (at: Date) => at.toLocaleDateString(locale, { timeZone });
+  const words = day(date) === day(new Date(now))
+    ? date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", timeZone })
+    : date.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short", timeZone });
+  return "No update since " + words;
 }

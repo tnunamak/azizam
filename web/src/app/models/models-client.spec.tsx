@@ -180,7 +180,11 @@ function fact(label: string): string | undefined {
 const rowHas = (id: string, text: string) =>
   within(rowOf(id)).queryAllByText(text).length > 0;
 
+// Show unavailable writes ?unavailable=1 into the address, so each test puts
+// back the address it started with and the next one opens a fresh view.
+let startUrl: string;
 beforeEach(() => {
+  startUrl = window.location.href;
   vi.mocked(productApi.models).mockReset();
   vi.mocked(accountApi.discovery).mockReset();
   vi.mocked(accountApi.discovery).mockResolvedValue({
@@ -194,6 +198,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", startUrl);
 });
 
 describe("the list of model names", () => {

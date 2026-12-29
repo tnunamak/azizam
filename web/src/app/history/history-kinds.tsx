@@ -188,6 +188,9 @@ function ReplyView({ reply }: { reply: Reply }) {
     <>
       {reply.failure ? <p className="text-sm font-medium">{reply.failure}</p> : null}
       {reply.kept ? null : <p className="text-muted-foreground text-meta">The reply wasn’t kept.</p>}
+      {reply.kept && !reply.failure && !reply.text && reply.lines.length === 0 ? (
+        <p className="text-muted-foreground text-meta">No readable reply text was kept.</p>
+      ) : null}
       {reply.text ? <Bubble mine={false}>{reply.text}</Bubble> : null}
       <ToolLines lines={reply.lines} />
     </>

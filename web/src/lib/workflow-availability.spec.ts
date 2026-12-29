@@ -124,7 +124,7 @@ describe("workflowAvailabilityView", () => {
 
   it.each([
     { missing: [{ kind: "model", name: "sample.bin" }, { kind: "node", name: "SampleNode" }] as const,
-      reason: "Gateway fallback.", text: "1 node and 1 file are missing: sample.bin, SampleNode." },
+      reason: "Gateway fallback.", text: "1 add-on node and 1 model file are missing. Add-on node: SampleNode. Model file: sample.bin." },
     { missing: [], reason: "Gateway fallback.", text: "Gateway fallback." },
   ])("gives an owner missing-file setup help: $text", ({ missing, reason, text }) => {
     expect(workflowAvailabilityView({
@@ -133,6 +133,80 @@ describe("workflowAvailabilityView", () => {
     }, { owner: true, engineBinding: "other worker" })).toEqual({
       readiness: "setup", runnable: false, pickerNote: "Unavailable", text,
       fix: { href: "/engines?service=worker%20one", action: "Open Engines" },
+    });
+  });
+
+  // The row the gateway lists for a workflow whose engine lacks a node class and a model file
+  // (tests/test_required_files_availability.py, gateway/workflow_requirements.py).
+  const lackingRow = {
+    available: false, status: "unavailable", reason_code: "required_file_missing",
+    reason: "A model file or node it needs is missing on its engine: NodeA, vae:vae.safetensors.",
+    missing: [{ kind: "custom_node", name: "NodeA" }, { kind: "model", name: "vae:vae.safetensors" }],
+  };
+
+  it("names a missing add-on node as an add-on and a missing model as a model file", () => {
+    expect(workflowAvailabilityView(lackingRow, { owner: true, engineBinding: "comfyui" })).toEqual({
+      readiness: "setup", runnable: false, pickerNote: "Unavailable",
+      text: "1 add-on node and 1 model file are missing. Add-on node: NodeA. Model file: vae:vae.safetensors.",
+      fix: { href: "/engines?service=comfyui", action: "Open Engines" },
+    });
+    expect(workflowAvailabilityView(lackingRow, { owner: false })).toEqual({
+      readiness: "setup", runnable: false, pickerNote: "Unavailable", text: MEMBER_SETUP_NOTE, fix: null,
+    });
+  });
+
+  it.each(["custom_node", "node"])("gives the same add-on help for the %s spelling", (kind) => {
+    const view = (names: string[]) => workflowAvailabilityView({
+      ...lackingRow, missing: names.map((name) => ({ kind, name })),
+    }, { owner: true, engineBinding: "comfyui" });
+    expect(view(["NodeA"])).toEqual({
+      readiness: "setup", runnable: false, pickerNote: "Unavailable",
+      text: "1 add-on node is missing: NodeA.",
+      fix: { href: "/engines?service=comfyui", action: "Open Engines" },
+    });
+    expect(view(["NodeA", "NodeB"]).text).toBe("2 add-on nodes are missing: NodeA, NodeB.");
+  });
+
+  it("counts singular and plural kinds apart and trims names and kinds", () => {
+    expect(workflowAvailabilityView({
+      ...lackingRow,
+      missing: [
+        { kind: " model ", name: "  a.safetensors " },
+        { kind: "model", name: "b.gguf" },
+        { kind: "custom_node", name: "   " },
+        { kind: "node", name: " NodeA " },
+        { kind: " Custom_Node", name: "NodeB" },
+        { kind: "model", name: "" },
+      ],
+    }, { owner: true }).text).toBe(
+      "2 add-on nodes and 2 model files are missing. Add-on nodes: NodeA, NodeB. Model files: a.safetensors, b.gguf.",
+    );
+    expect(workflowAvailabilityView({
+      ...lackingRow, missing: [{ kind: "model", name: "a.bin" }, { kind: "model", name: "b.bin" }],
+    }, { owner: true }).text).toBe("2 model files are missing: a.bin, b.bin.");
+  });
+
+  it("names an unfamiliar kind without calling it a file", () => {
+    const text = (missing: { kind: string; name: string }[]) =>
+      workflowAvailabilityView({ ...lackingRow, missing }, { owner: true }).text;
+    expect(text([{ kind: "lora_pack", name: "style.zip" }])).toBe("1 item is missing: style.zip.");
+    expect(text([{ kind: "", name: "one" }, { kind: "extension", name: "two" }])).toBe("2 items are missing: one, two.");
+    expect(text([{ kind: "model", name: "a.bin" }, { kind: "lora_pack", name: "style.zip" }]))
+      .toBe("1 model file and 1 other item are missing. Model file: a.bin. Other item: style.zip.");
+    expect(text([
+      { kind: "custom_node", name: "NodeA" }, { kind: "model", name: "a.bin" }, { kind: "lora_pack", name: "style.zip" },
+    ])).toBe("1 add-on node, 1 model file and 1 other item are missing. Add-on node: NodeA. Model file: a.bin. Other item: style.zip.");
+  });
+
+  it.each([
+    ["an older reason-only row", undefined],
+    ["an empty list", []],
+    ["only empty names", [{ kind: "custom_node", name: "  " }, { kind: "model", name: "" }]],
+  ] as Array<[string, { kind: string; name: string }[] | undefined]>)("keeps the gateway's own sentence for %s", (_case, missing) => {
+    expect(workflowAvailabilityView({ ...lackingRow, missing }, { owner: true, engineBinding: "comfyui" })).toEqual({
+      readiness: "setup", runnable: false, pickerNote: "Unavailable",
+      text: "A model file or node it needs is missing on its engine: NodeA, vae:vae.safetensors.",
+      fix: { href: "/engines?service=comfyui", action: "Open Engines" },
     });
   });
 

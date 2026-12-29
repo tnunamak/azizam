@@ -83,9 +83,10 @@ on 2026-10-02; those scripts are not part of the test suite.
 | | Results | `resource_link` blocks that point at signed asset URLs; small picture previews as base64 image blocks | same |
 | | Resources, prompts, sampling, elicitation, tasks, `subscriptions/listen`, SSE streams, `GET /mcp`, session ids | Unsupported: `-32601` or 405 | same |
 | | Images as tool inputs | A public http(s) URL, a data URI or an asset id from an earlier result. A private address is refused. | same |
-| **OpenAI Realtime** (`wss://.../v1/realtime`, `/openai/v1/realtime`) | WebSocket session: `session.update` (instructions, voice, tools, server VAD, PCM16 24 kHz), `input_audio_buffer.append`, `speech_started`/`speech_stopped`, input transcription, `response.create`/`cancel`, audio and transcript deltas, function calls, `response.done` | Works | `tests/test_realtime_proxy.py` (relay and auth); Live: `openai` Python 2.28.0 `realtime.connect` and `@openai/agents` 0.14.3 `RealtimeSession` (voice turns, barge-in, function call) |
+| **OpenAI Realtime speech-to-speech relay** (`wss://.../v1/realtime`, `/openai/v1/realtime`, without `intent=transcription`) | WebSocket session: `session.update` (instructions, voice, tools, server VAD, PCM16 24 kHz), `input_audio_buffer.append`, `speech_started`/`speech_stopped`, input transcription, `response.create`/`cancel`, audio and transcript deltas, function calls, `response.done` | Works | `tests/test_realtime_proxy.py` (relay and auth); Live: `openai` Python 2.28.0 `realtime.connect` and `@openai/agents` 0.14.3 `RealtimeSession` (voice turns, barge-in, function call) |
 | | Turn handling, tools, barge-in | Done by the sibling Hugging Face `speech-to-speech` service, not the gateway. About 1.5 to 2 s from end of speech to first audio. | same |
 | | WebRTC (`/v1/realtime/calls`), `client_secrets`, SIP, `conversation.item.truncate` (accepted, no effect), server-side audio formats other than PCM16 24 kHz, `semantic_vad` | Not supported, or not tested | documented gap |
+| **OpenAI Realtime transcription** (`/v1/realtime?intent=transcription`, `/openai/v1/realtime?intent=transcription`, WebSocket) | Gateway-native transcription sessions, PCM16 mono at 16, 24 or 48 kHz, manual commits or server VAD, transcript delta and terminal events | Works | `tests/test_realtime_transcription.py`, `tests/test_realtime_transcription_route.py` |
 | **A1111 / SD WebUI** (`/sdapi/v1`, host root) | `txt2img`, `options`, `sd-models`, `samplers`, `schedulers`, `upscalers`, `latent-upscale-modes`, `sd-vae`, `progress`, `interrupt` | Works | `tests/test_a1111_api.py`; Live: SillyTavern 1.18.0 server code against a temporary gateway |
 | | Hires fix, `restore_faces`, ADetailer and other scripts, LoRA tags, styles, variation seeds | Unsupported: 422 that names the field | same |
 | | Negative prompt, sampler, scheduler, `cfg_scale`, `clip_skip` on a model that does not use them | Dropped; the names are in the `x-azizam-ignored-params` header | same |
@@ -128,7 +129,7 @@ The proxy currently exposes (live, mounted in `proxy.py`):
 | `GET /openai/v1/voices`, `GET /openai/v1/audio/voices` | OpenAI Audio | Built-in voice list, plus the caller's custom voices under `data` (OpenAI list shape). |
 | `POST /openai/v1/audio/voices`, `GET/POST/DELETE /openai/v1/audio/voices/{id}`, `GET .../voices/{id}/sample`, `POST/GET /openai/v1/audio/voice_consents`, `GET/POST/DELETE .../voice_consents/{id}` | OpenAI Audio | Custom voices and consent recordings; see "Custom voices" below. |
 | `POST /openai/v1/audio/generate`, `GET /openai/v1/audio/models` | Gateway native | Music/SFX/voice generation; not an OpenAI SDK-compatible audio endpoint. |
-| `GET/POST /openai/v1/assistants`, `/files`, `/batches`, `/fine_tuning/*`, `/realtime/*` | OpenAI compatibility stubs | Registered compatibility routes; return `unsupported_operation`. |
+| `GET/POST /openai/v1/assistants`, `/files`, `/batches`, `/fine_tuning/*`, `/realtime/*` (HTTP only) | OpenAI compatibility stubs | Registered compatibility routes; return `unsupported_operation`. The Realtime WebSocket is separate. |
 | `POST /openai/v1/videos`, `GET /openai/v1/videos/{id}`, `GET /openai/v1/videos/{id}/content` | OpenAI-shaped video | Submit/poll/download. |
 | `GET /openai/v1/videos` | OpenAI-shaped video | List video jobs *submitted by the calling API key* via this route (`limit`, `after`, `order`). Job records survive restarts until explicitly deleted. |
 | `DELETE /openai/v1/videos/{id}` | OpenAI-shaped video | Cancels a queued/running job (ComfyUI `/api/jobs/{id}/cancel`) before tombstoning it; a `409` means cancellation couldn't be confirmed, not that the job survived. Scoped to the owning API key -- all four of status/content/list/delete are. |
@@ -856,14 +857,14 @@ Notes:
 - The engine is a CPU `llama-server --rerank` unit (`rerank-cpu.service`, see `docs/ops/rerank-cpu.service`).
   It is not running when idle. The first request after a pause starts it and waits for it (a few seconds);
   it exits after 10 minutes without a request.
-- Limits: 1000 documents, 10 000 characters per document. Longer input is a 400, not silently cut.
+- Limits: the gateway defaults are 1000 documents and 32,000 characters per document. The rerank service configuration can override both; the example deployment sets the document limit to 10,000 characters to fit its engine context. Input over the configured limit is a 400, not silently cut.
 - Scores are model scores in 0..1. They compare documents within one request. Do not reuse a threshold from
   another reranker.
 - A key may rerank when its access plan allows `text.embeddings`.
 
 ## Recipe: OpenAI Realtime (voice agents)
 
-`/v1/realtime` is the OpenAI Realtime WebSocket. The gateway does not run the protocol. It checks the key and
+For speech-to-speech, use the OpenAI Realtime WebSocket at `/v1/realtime` without `intent=transcription`. The gateway does not implement that protocol. It checks the key and
 relays frames to a configured sibling service. In the example deployment, that service is Hugging Face
 `speech-to-speech` (voice activity detection, turn detection, barge-in, tools), which in turn calls this
 gateway's own routes:
@@ -931,6 +932,31 @@ in a uv venv with CPU torch). After deploying a compatible service, add it on th
 `backends.realtime` block in a YAML file of its own and copy it into the registry:
 `./venv/bin/python scripts/local/register_service_from_config.py realtime --config realtime.yml --apply`.
 Do not put the block in `proxy_config.yml`: the gateway does not start with it.
+
+## Recipe: OpenAI Realtime (transcription only)
+
+For live speech-to-text rather than a voice agent, use the gateway-native
+WebSocket at `/v1/realtime?intent=transcription` (also
+`/openai/v1/realtime?intent=transcription`). It does not require the
+speech-to-speech sibling service; a suitable transcription engine still needs to
+be configured. Select the model in the `session.update` event, not in the URL.
+
+Use `session.type: "transcription"`, with
+`session.audio.input.format: {"type": "audio/pcm", "rate": 24000}` and
+`session.audio.input.transcription.model` set to the transcription model
+available on your gateway. The accepted mono PCM16 sample rates are 16000,
+24000 and 48000 Hz. Use server VAD when available, or set
+`session.audio.input.turn_detection` to `null` and send
+`input_audio_buffer.commit` yourself. Append base64 PCM with
+`input_audio_buffer.append`; consume
+`conversation.item.input_audio_transcription.delta` (when supplied) and
+`conversation.item.input_audio_transcription.completed` or
+`conversation.item.input_audio_transcription.failed` for each committed item.
+
+This route returns transcripts, not generated speech. It is distinct from the
+multipart batch transcription endpoint and the speech-to-speech relay above.
+See [the Realtime transcription design](design/REALTIME_TRANSCRIPTION.md) for
+the supported event objects and fields.
 
 ## Recipe: Open WebUI
 
@@ -1358,7 +1384,8 @@ Expected unsupported features:
 
 - Assistants API — registered compatibility routes return `unsupported_operation`; use Responses.
 - Fine-tuning, files, batches — registered compatibility routes return `unsupported_operation`.
-- Realtime WebSocket works at `/v1/realtime` and `/openai/v1/realtime` when the sibling service is configured.
+- Realtime WebSocket speech-to-speech works at `/v1/realtime` and `/openai/v1/realtime` when the sibling service is configured.
+  With `intent=transcription`, the same WebSocket paths instead serve native transcription sessions backed by a configured transcription engine.
   Realtime HTTP routes such as `/v1/realtime/calls`, `client_secrets`, SIP and WebRTC are not supported;
   registered HTTP compatibility routes return `unsupported_operation`.
 
@@ -1538,8 +1565,7 @@ place to re-point anything; code in `gateway/stable_aliases.py`):
    point at a stable name, so they follow it when it is re-pointed.
 
 Concrete names (roles such as `coder-q5`, workflow ids such as `krea2-turbo`,
-engine ids such as `omnivoice`) always keep working, so a client can still pin
-an exact model or settings. Unknown names pass through unchanged.
+engine ids such as `omnivoice`) can select an exact model or settings while that model or workflow remains configured and deployed. A concrete name is not a promise of availability. Unknown names pass through unchanged to model resolution.
 
 | API | Stable name | Resolves to today | OpenAI names that map to it |
 |---|---|---|---|
@@ -1752,7 +1778,7 @@ for s in r.segments:            # s.speaker is "A", "B", ... in order of first a
   wrong count, too many, a bad data URL or a sample outside 2 to 10 s is a 400 `invalid_known_speakers` /
   `invalid_known_speaker_reference`.
 - Speakers per file: up to 8. Overlapping speech is attributed to one speaker per word (the strongest one).
-- If the engine is not deployed the answer is `400 model_not_deployed`, never plain text without speakers.
+- If the engine is not deployed the answer is `503 model_not_deployed`, never plain text without speakers.
 - Cost: CPU only (about 1.5 GB RAM, unit exits after 15 min idle) plus the always-on Parakeet service for the words.
   About 20 s of wall time per 5 min of audio and 80 s per 25 min, measured through the gateway.
 

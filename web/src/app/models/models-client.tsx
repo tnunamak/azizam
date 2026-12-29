@@ -711,7 +711,7 @@ function LoadingCatalog() {
   return (
     <div aria-label="Loading models" aria-busy="true" role="status">
       <div className="mb-6 flex flex-wrap gap-3">
-        <Skeleton className="h-8 w-80 max-sm:h-11" />
+        <Skeleton className="h-8 w-80 max-w-full max-sm:h-11" />
       </div>
       <div className="space-y-px overflow-hidden rounded-panel border">
         {Array.from({ length: 5 }, (_, index) => (
@@ -989,6 +989,22 @@ function GatewayAddress({ address }: { address: string }) {
   );
 }
 
+/**
+ * The page's query with Show unavailable written as the `unavailable=1` a
+ * copied view opens with, or with that option taken out. Every other
+ * parameter keeps its place and its own spelling.
+ */
+function withUnavailableOption(search: string, show: boolean): string {
+  const params = new URLSearchParams(search);
+  if (show ? params.get("unavailable") === "1" : !params.has("unavailable")) return search;
+  const kept = search
+    .replace(/^\?/, "")
+    .split("&")
+    .filter((part) => part && !new URLSearchParams(part).has("unavailable"));
+  if (show) kept.push("unavailable=1");
+  return kept.length ? `?${kept.join("&")}` : "";
+}
+
 type PriceFilter = "all" | CostKind;
 type TaskFilter = "all" | Task;
 
@@ -1069,6 +1085,15 @@ export default function ModelsClient() {
     const task = taskOrder.find((value) => value === params.get("capability"));
     if (task && allRows.some((row) => rowTask(row) === task)) setTaskFilter(task);
   }, [catalogData, allRows]);
+  // The switch and a section's Show unavailable button change the same view
+  // setting. It is written in place, so a reload or a copy of the address
+  // shows the same rows, and showing one more group adds no Back step.
+  function changeShowUnavailable(show: boolean) {
+    setShowUnavailable(show);
+    const { pathname, search, hash } = window.location;
+    const next = withUnavailableOption(search, show);
+    if (next !== search) window.history.replaceState(null, "", `${pathname}${next}${hash}`);
+  }
 
   const priceKinds = (["none", "paid", "included", "unknown"] as CostKind[]).filter((kind) =>
     allRows.some((row) => costKind(row) === kind),
@@ -1213,7 +1238,7 @@ export default function ModelsClient() {
               </Select>
             )}
             <label className="text-meta flex items-center gap-2">
-              <Switch checked={showUnavailable} onCheckedChange={setShowUnavailable} aria-label="Show unavailable" />
+              <Switch checked={showUnavailable} onCheckedChange={changeShowUnavailable} aria-label="Show unavailable" />
               Show unavailable
             </label>
             {address && (
@@ -1269,7 +1294,7 @@ export default function ModelsClient() {
                   rows={group.rows}
                   hiddenUnavailable={group.hiddenUnavailable}
                   onDetail={selectDetail}
-                  onShowUnavailable={() => setShowUnavailable(true)}
+                  onShowUnavailable={() => changeShowUnavailable(true)}
                 />
               ))}
             </div>

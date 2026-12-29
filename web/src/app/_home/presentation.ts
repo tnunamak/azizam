@@ -62,3 +62,9 @@ export function capLimitFrom(warning: string): "monthly" | "daily" | "unknown" {
   if (/daily/i.test(warning)) return "daily";
   return "unknown";
 }
+
+/** Home has fewer visible slots than this capability declares as required. */
+export function homeMediaLimitNotice(required: number | undefined, shown: number): string | null {
+  if (required === undefined || required <= shown) return null;
+  return `This needs ${required} files. Home supports ${shown}. Finish in Try.`;
+}

@@ -28,7 +28,7 @@ import { Table, TableBody, TableRow, TableCell } from "@/components/ui/table";
 import { Card } from "@/components/ui/card";
 import { DelayedSpinner, StateBadge } from "@/components/product/status-ui";
 import { ErrorState } from "@/components/product/error-state";
-import { formatTimestamp } from "@/lib/format";
+import { formatRequestDuration, formatTimestamp } from "@/lib/format";
 import { networkFetch } from "@/lib/network-error";
 import { requestCapability } from "@/lib/capability-state";
 import { receiptSelectionKeys } from "@/lib/receipt-selection";
@@ -306,8 +306,7 @@ function outcomeSummary(receipt: Receipt) {
   return "We couldn't tell where this stopped. Check for a newer receipt, then try again.";
 }
 function duration(ms?: number | null) {
-  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "Duration not recorded";
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+  return formatRequestDuration(ms);
 }
 
 function requestCost(receipt: Receipt) {
