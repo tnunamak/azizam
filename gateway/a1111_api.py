@@ -482,9 +482,8 @@ def register_a1111_routes(app: FastAPI, deps: A1111Deps, *, prefix: str = "/sdap
         overrides = payload.get("override_settings")
         override_model = overrides.get("sd_model_checkpoint") if isinstance(overrides, Mapping) else None
         requested_model = payload.get("model") or override_model
-        title = str(requested_model) if requested_model else _selected_model(deps, auth, session.model)
-        if title is None:
-            raise validation_error("sd_model_checkpoint", "no models available; see GET /sdapi/v1/sd-models")
+        # If discovery offers no fallback, let the execution route return its usual policy refusal.
+        title = str(requested_model or _selected_model(deps, auth, session.model) or session.model)
         entry, inputs, ignored, count, seed = map_payload(deps, payload, title)
         route = entry["execution"]["sync"]
         built = await build_request(lambda *_: None, request, auth, entry, route, inputs, wrap_intent=None, response_format="b64_json")

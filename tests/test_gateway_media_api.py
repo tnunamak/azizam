@@ -6,6 +6,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -243,8 +244,6 @@ class GatewayMediaJobsStoreTests(unittest.TestCase):
             self.assertNotIn("app_profile", row)
 
     def test_list_filters_by_app_profile_and_status(self) -> None:
-        from contextlib import closing
-
         alpha_queued = self._seed(request_id="req_alpha_queued", app_profile="alpha")
         self._seed(request_id="req_beta_queued", app_profile="beta")
         alpha_running = self._seed(request_id="req_alpha_running", app_profile="alpha")

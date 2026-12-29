@@ -410,8 +410,8 @@ it("shows live state without touching an unsaved name on an engine Azizam starts
     live.current_health!.services[0].observation = observation;
     vi.mocked(api.status).mockResolvedValue(structuredClone(live));
     await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.status }); });
-    expect(screen.getByTestId("engine-health")).toHaveTextContent(label);
-    expect(name).toHaveValue("Unsaved name");
+    await waitFor(() => expect(screen.getByTestId("engine-health")).toHaveTextContent(label));
+    expect(screen.getByLabelText("Name")).toHaveValue("Unsaved name");
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   }
   expect(read).toHaveBeenCalledTimes(1);
@@ -435,5 +435,5 @@ it("links to Settings on the list and record while an on-demand engine cannot st
   expect(await screen.findByRole("link", { name: /Computer commands/ })).toHaveAttribute("href", "/settings#computer-commands");
   commands.mockResolvedValue({ enabled: true, revision: "2" });
   await act(async () => { await client.invalidateQueries({ queryKey: hostCommandsKey }); });
-  expect(screen.queryByRole("link", { name: /Computer commands/ })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("link", { name: /Computer commands/ })).toBeNull());
 });
