@@ -459,6 +459,7 @@ _MAX_REPLAY_IMAGE_BYTES = mcp_park.MAX_BODY_BYTES
 _READ_FORMATS = ("JPEG", "PNG", "GIF", "WEBP")
 _REPLAY_IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp",
                        "MPO": "image/jpeg"}  # a JPEG file with more pictures behind the first one, as phones write it
+_PICTURE_BLOCK = "image"  # the content block that the service reads as a picture
 _MAX_ONE_REPLAY_IMAGE_BYTES = 5 * 1024 * 1024
 # What a person sends now may be larger than what is sent again: the service takes 10 MB for one picture and 32 MB for a
 # request, and more than 20 pictures only when each is small.
@@ -516,7 +517,7 @@ def _replay_picture(part: dict[str, Any], most: int | None = None) -> dict[str, 
     if picture is None:
         return None
     # The type comes from the bytes: the service refuses a picture that is not what its label says.
-    return {"type": "image", "source": {"type": "base64", "media_type": _REPLAY_IMAGE_TYPES[str(picture.format)], "data": data}}
+    return {"type": _PICTURE_BLOCK, "source": {"type": "base64", "media_type": _REPLAY_IMAGE_TYPES[str(picture.format)], "data": data}}
 
 
 def _result_replay_fragments(text: str) -> list[str | tuple[int, dict[str, Any] | None]]:
@@ -563,7 +564,7 @@ def _user_fragments(text: str) -> list[str | tuple[int, dict[str, Any] | None]]:
         pictures += 1
         address = part["image_url"]["url"]
         if address.lower().startswith("https://"):
-            fragments.append((pictures, {"type": "image", "source": {"type": "url", "url": address}}))
+            fragments.append((pictures, {"type": _PICTURE_BLOCK, "source": {"type": "url", "url": address}}))
         else:
             fits = len(address) <= _MAX_ONE_IMAGE_BYTES + 128
             fragments.append((pictures, _replay_picture(part, _MAX_ONE_IMAGE_BYTES) if fits else None))
