@@ -43,8 +43,10 @@ merge_cases.py. Rules, each failing the step with one line per violation:
   pytest_total_s, the summary names the five slowest files; that never fails
   the gate, because the sum is as much the machine's speed as the suite's. A case over its limit but within pytest_case_fail_factor
   times it is a warning in the summary, not a failure (wall time moves with
-  host load). An entry whose file is gone is stale. With --base-budgets, no
-  limit may rise above the target branch's.
+  host load). The failure factor alone is scaled by the run's total relative
+  to pytest_usual_s, clamped to 1.0–1.6; without it the pace is 1.0.
+  An entry whose file is gone is stale. With --base-budgets, no limit may
+  rise, and pytest_usual_s may not fall (a smaller denominator loosens case limits).
 - replay: no credential prefix (opk_, oak_, sk-), bearer token, home path or
   private (LAN) address in a replay transcript, its media or any fixtures
   directory; at most 256 KiB of metadata per transcript and 20 MiB for the whole
@@ -66,6 +68,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import sys
@@ -314,14 +317,19 @@ def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | 
         if not (isinstance(entry, dict) and isinstance(entry.get("max_s"), (int, float))
                 and isinstance(entry.get("reason"), str) and entry["reason"].strip()):
             problems.append(f"time: [time.slow] {pattern!r} needs a numeric max_s and a reason")
-    total = 0.0
+    pytest_rows = [row for row in cases if row.get("framework") == "pytest" and row.get("attempt") == 0]
+    total = sum(float(row.get("duration_s") or 0.0) for row in pytest_rows)
+    usual = limits.get("pytest_usual_s")
+    valid_usual = (isinstance(usual, (int, float)) and not isinstance(usual, bool)
+                   and math.isfinite(usual) and usual > 0)
+    if "pytest_usual_s" in limits and not valid_usual:
+        problems.append("time: pytest_usual_s must be a positive finite number")
+    pace = min(1.6, max(1.0, total / usual)) if valid_usual else 1.0
+    failure_factor = factor * pace
     slowest = ("", 0.0)
     per_file: dict[str, float] = {}
-    for row in cases:
-        if row.get("framework") != "pytest" or row.get("attempt") != 0:
-            continue
+    for row in pytest_rows:
         seconds = float(row.get("duration_s") or 0.0)
-        total += seconds
         name = row["case"].split("::", 1)[0]
         per_file[name] = per_file.get(name, 0.0) + seconds
         slowest = max(slowest, (row["case"], seconds), key=lambda item: item[1])
@@ -337,8 +345,8 @@ def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | 
             line = f"time: {row['case']} took {seconds:.1f} s, over its [time.slow] max_s {slow[match].get('max_s')}"
         else:
             continue
-        if seconds > limit * factor:
-            problems.append(line + (f" (fails past {factor:g}x)" if factor != 1.0 else ""))
+        if seconds > limit * failure_factor:
+            problems.append(line + (f" (fails past {failure_factor:g}x)" if failure_factor != 1.0 else ""))
         else:
             warnings.append(row["case"])
     present = set(files)
@@ -348,9 +356,16 @@ def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | 
     for name in ("pytest_case_max_s", "pytest_total_s", "pytest_case_fail_factor"):
         if name in base_limits and float(limits.get(name, 1.0)) > float(base_limits[name]):
             problems.append(f"time: {name} is {limits.get(name, 1.0)}, above {base_limits[name]} on the target branch; it only falls")
+    # This denominator works in the opposite direction to the other ceilings:
+    # lowering it increases the pace and relaxes the per-case failure limit.
+    if valid_usual and "pytest_usual_s" in base_limits and usual < base_limits["pytest_usual_s"]:
+        problems.append(f"time: pytest_usual_s is {usual:g}, below {base_limits['pytest_usual_s']:g} "
+                        "on the target branch; lowering it loosens the case failure limit")
     summary = f"time pytest {total:.0f}/{total_max:g} s, slowest {slowest[1]:.1f} s"
+    if pace > 1.0:
+        summary += f"; pace {pace:.3f}"
     if warnings:
-        summary += f"; {len(warnings)} over their ceiling under {factor:g}x (warning): {', '.join(warnings[:3])}"
+        summary += f"; {len(warnings)} over their ceiling under {failure_factor:g}x (warning): {', '.join(warnings[:3])}"
     if total > total_max:
         top = sorted(per_file.items(), key=lambda item: -item[1])[:5]
         summary += f"; over {total_max:g} s, slowest files: {', '.join(f'{name} {seconds:.0f} s' for name, seconds in top)}"
