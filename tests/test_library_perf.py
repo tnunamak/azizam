@@ -16,11 +16,12 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import proxy
-from gateway import admin_store, me_media, media_jobs, receipt_store, thumbnails
+from gateway import admin_store, me_media, media_jobs, media_metadata, provenance, receipt_store, thumbnails
 from gateway.admin_oidc import AdminSession
 from gateway.receipts import RouteReceipt
 from gateway.server_timing import ServerTimingMiddleware
-from gateway import request_source
+from gateway import request_connections, request_source
+from scripts.perf.library_page import Family
 
 
 def _png(width: int = 1600, height: int = 1200) -> bytes:
@@ -391,3 +392,75 @@ def test_thumbnail_url_is_stable_within_the_signing_window(gateway_cache: Path) 
     assert "/thumbnail?expires=" in first and "md=" not in first
     expires = int(first.split("expires=")[1].split("&")[0])
     assert proxy.image_signed_url_ttl() <= expires - time.time() <= 2 * proxy.image_signed_url_ttl()
+
+
+def test_family_pages_and_changes_without_a_folder_change(tmp_path):
+    family = Family(tmp_path / "family", 31, 11)
+    ids = family.ids
+    alice, bob = family.people
+    viewer = alice
+
+    def session(_request):
+        return AdminSession(subject=viewer, email="fixture@example.test", role="none",
+                            issued_at=time.time(), expires_at=time.time() + 3600)
+
+    def metadata_path(ident):
+        return family.images / (ident[4:] + ".meta.json")
+
+    app = FastAPI()
+    app.add_middleware(request_connections.RequestConnectionsMiddleware)
+    app.include_router(me_media.create_me_media_router(
+        session_provider=session, asset_deleter=me_media.conservative_asset_deleter(
+            metadata_reader=family.sidecar, asset_path_resolver=family.path,
+            metadata_path_resolver=metadata_path, prompt_memory_path=family.jobs,
+            metadata_writer=lambda ident, data: metadata_path(ident).write_text(json.dumps(data)),
+        ), **family.providers(),
+    ))
+    url = "/me/api/media"
+    with TestClient(app) as client:
+        def page(**params):
+            response = client.get(url, params=params)
+            assert response.status_code == 200
+            return response.json()
+
+        first = page()
+        assert first == family.page()
+        assets = first["assets"] + page(cursor=first["next_cursor"])["assets"]
+        assert len(assets) == len({a["id"] for a in assets}) == 31
+        assert assets[0]["id"] == ids["upload"]  # Embedded date overrides claim time.
+        assert {a["id"] for a in assets} & set(ids.values()) == {ids["video"], ids["upload"], ids["output"]}
+        assert [a["job_id"] for a in page(q="MOONLIT")["assets"]] == ["job_1"]
+        for name in ("poster", "input"):
+            assert client.get(f"{url}/{ids[name]}").status_code == 200
+
+        viewer = bob
+        theirs = page()["assets"]
+        assert len(theirs) == 12
+        assert {a["id"] for a in theirs} & set(ids.values()) == {ids["deleted"]}
+        assert client.get(f"{url}/{ids['video']}").status_code == 404
+
+        # A different maker, same names, directory timestamp and SQLite databases.
+        viewer = alice
+        upload = ids["upload"]
+        note = family.sidecar(upload)
+        before = family.images.stat().st_mtime_ns
+        note["maker_person_ids"] = [bob]
+        metadata_path(upload).write_text(json.dumps(note))
+        assert family.images.stat().st_mtime_ns == before
+        assert upload not in {a["id"] for a in page(limit=100)["assets"]}
+        viewer = bob
+        assert page()["assets"][0]["id"] == upload
+
+        # Changing only a picture's tags can bring an old job onto the first page.
+        viewer = alice
+        old = next(a for a in reversed(assets) if a["job_id"] and a["kind"] == "image")
+        path = family.path(old["id"])
+        path.write_bytes(media_metadata.embed_png_text(path.read_bytes(), {
+            provenance.PROVENANCE_KEY: json.dumps({"created_at": "2029-01-01T00:00:00Z"})}))
+        assert family.images.stat().st_mtime_ns == before
+        assert page(limit=1)["assets"][0]["id"] == old["id"]
+
+        # Removing the output makes its input visible immediately.
+        assert client.delete(f"{url}/{ids['output']}").status_code == 200
+        after = {a["id"] for a in page(limit=100)["assets"]}
+        assert ids["output"] not in after and ids["input"] in after
