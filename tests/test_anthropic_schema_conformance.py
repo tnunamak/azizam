@@ -371,7 +371,7 @@ class AnthropicConformanceTests(unittest.TestCase):
         tools = [{"name": name, "input_schema": {"type": "object"}} for name in names]
         reply = self.post(stream, self.USER | {"stream": True, "tools": tools}, stream=True)
         blocks = check_event_sequence(parse_events(reply.text))
-        self.assertEqual([(b["name"], b["input"]) for b in blocks], [(name, {"n": 1}) for name in names])
+        self.assertEqual([(b["name"], b["input"]) for b in blocks.values()], [(name, {"n": 1}) for name in names])
 
     def test_tool_stream_emits_tool_use_block_with_json_deltas(self) -> None:
         stream = sse(
