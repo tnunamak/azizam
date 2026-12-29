@@ -184,7 +184,7 @@ from gateway import voice_audio
 from gateway import voices_api
 from gateway import a1111_api
 from gateway import management_keys, mcp_oauth, mcp_oauth_store, mcp_server, session_guard
-from gateway.workflow_call import CallError
+from gateway.workflow_call import CallError, sniff
 from gateway.workflow_view import requirements_of
 from gateway import binding_descriptors, binding_registry, identity_api, identity_scene
 from gateway import likeness as likeness_module
@@ -12856,8 +12856,8 @@ async def _resolve_video_workflow_asset(
     holder: media_inputs.Holder | None = None,
     accepts: tuple[str, ...] = (),
 ) -> tuple[bytes, str, str]:
-    """Resolve one workflow asset to (bytes, filename, content_type). ``accepts`` is the contract input's list for a
-    picture; a video is not yet measured by the resolver, so it does not use it.
+    """Resolve one workflow asset to (bytes, filename, content_type). ``accepts`` is the contract input's list.
+    The duration-bearing source video uses its own resolver and is not yet measured here.
 
     Accepted values: a gateway video id (`video_...` or `{"video_id": ...}`,
     video inputs only), an `asset_id` (images only), an http(s) URL, a data:
@@ -12899,13 +12899,13 @@ async def _resolve_video_workflow_asset(
         data, name = await _resolve_input_reference(value, auth_context, request=request, holder=holder, accepts=accepts)
     except _InputReferenceError as exc:
         raise _VideoAssetError(f"{param}: {exc}", param=param, echoes_input=True) from exc
-    return data, name, _reference_picture_type(name, data)
-
-
-def _reference_picture_type(name: str, data: bytes) -> str:
-    """A reference picture's media type: what its name says when that is a picture type, else what its bytes are."""
+    measured, suffix = sniff(data)
     named = asset_types.media_type_for_suffix(Path(name).suffix)
-    return named if named.startswith("image/") else media_inputs.measure(data).media_type
+    if measured.startswith("image/") and named.startswith("image/"):
+        return data, name, named  # Keep the historical names of picture inputs.
+    if named != measured:
+        name = str(Path(name).with_suffix(suffix))
+    return data, name, measured
 
 
 async def _resolve_video_workflow_assets(
