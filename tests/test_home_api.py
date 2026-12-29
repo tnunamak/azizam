@@ -1163,9 +1163,13 @@ def test_home_reads_kept_workflow_files_and_recommends_a_working_choice(home_cas
                                          "contract": {"bindings": {"gateway": {"service": engine, "requires": needs}}}}),)
     ran_on = case.capabilities_override
     case.capabilities_override = lambda identity: [replace(cap, backend="gateway") for cap in ran_on(identity)]
-    composed = read_home()
-    assert (composed["available"], composed["reason_code"]) == (False, "required_file_missing")
-    assert f"{missing}.safetensors" not in str(composed)
+    whole = case.workflows[0]
+    built_on = SimpleNamespace(**{**vars(whole), "contract": {"bindings": {"gateway": {"requires": {"workflows": ["step"]}}}}})
+    step = SimpleNamespace(**{**vars(plain[0]), "id": "step"})
+    for case.workflows in ((whole,), (built_on, step)):   # it needs the file itself, or a workflow it is built on does
+        composed = read_home()
+        assert (composed["available"], composed["reason_code"]) == (False, "required_file_missing")
+        assert f"{missing}.safetensors" not in str(composed)
     case.workflows, case.capabilities_override = plain, ran_on
 
     now += engine_inventory.MAX_AGE_S

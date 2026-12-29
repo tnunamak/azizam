@@ -158,6 +158,10 @@ def project_capability(
     requirements = requirements_of(record.contract) if record else None
     if capability.backend == "gateway" and isinstance(requirements, Mapping):
         projection = _project_required_dependencies(capability, requirements, records, service_records, evidence)
+        for step in requirements.get("workflows") or ():
+            judged = _with_missing_files(projection, records.get(str(step)), service_records, inventories, evidence)
+            if judged is not projection:
+                return judged
     else:
         engine = workflow_engine(service_records, capability.backend, record.id) if record else None
         projection = project_service(engine or capability.backend, service_records=service_records, evidence=evidence,

@@ -50,8 +50,7 @@ def reason_priority(availability: Mapping[str, Any] | None) -> int:
     """Which reason a page shows when several rows of one thing are equally out of use: what the owner decided comes
     first, then a missing file (the thing a person can repair), then an engine that is only down or off."""
     row = availability or {}
-    evidence = row.get("evidence") or {}
-    if row.get("status") == "unavailable" and (evidence.get("kind") == "maintenance" or "since" in evidence):
+    if row.get("reason_code") == "unavailable_held" or (row.get("evidence") or {}).get("kind") == "maintenance":
         return 2
     return 1 if row.get("reason_code") == FILE_MISSING else 0
 

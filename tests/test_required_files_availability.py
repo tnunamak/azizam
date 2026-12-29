@@ -446,7 +446,8 @@ def test_the_owners_words_about_a_pause_go_before_a_missing_file():
     held = availability.project_service(OTHER, service_records={OTHER: {"config": {}}}, evidence=health).to_public_dict()
     lacks = {"available": False, "status": "unavailable", "reason_code": "required_file_missing",
              "missing": [{"kind": "vae", "name": "vae.safetensors"}]}
-    for pair in ((held, lacks), (lacks, held)):
+    composed = {**held, "reason_code": "unavailable_held", "evidence": {"source": "dependencies", "kind": "required"}}
+    for pair in ((held, lacks), (lacks, held), (composed, lacks), (lacks, composed)):
         rows = [Capability(intent="image.generate", backend="b", model="m", workflow="wf", availability=item) for item in pair]
         assert models_catalog._availability(rows, target=None)["message"] == held["message"]
         assert workflows_catalog._availability(rows)["message"] == held["message"]
