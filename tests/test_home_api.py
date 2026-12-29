@@ -50,6 +50,7 @@ def home_case(tmp_path):
                            health={"backends": [{"key": "service", "live_status": "up"}]},
                            fast=True, health_error=False, plan=everything, ledger=tmp_path / "provider_spend.db",
                            capabilities_override=None, aliases_override=None, usual={},
+                           workflows=(), inventories=lambda: {},
                            registry={"services": {"service": {"enabled": True, "config": {"gateway_lifecycle": True}}}})
     def require_session(request):
         if not case.logged_in:
@@ -82,6 +83,8 @@ def home_case(tmp_path):
                                          aliases=lambda: case.aliases_override or {"chat": {"stable": [{"alias": "fast", "resolves_to": "demo"}]}, "images": {"stable": [{"alias": "image", "resolves_to": "picture"}]}},
                                          public_base_url=lambda _request: "https://gateway.example",
                                          status_provider=status, admin_auth=admin_auth,
+                                         workflow_records=lambda: case.workflows,
+                                         engine_inventories=lambda: case.inventories(),
                                          spend_ledger_path=lambda: case.ledger,
                                          usual_seconds=lambda workflow: case.usual.get(workflow)))
     @app.post("/v1/chat/completions")
@@ -1103,6 +1106,58 @@ def test_owner_name_never_publishes_an_email(home_case):
     admin_store.upsert_oidc_user("https://idp.example.test", "oidc-owner", email="Robin@Example.test",
                                  display_name="Robin", path=c.db)
     assert c.http.get("/me/api/home").json()["gateway"] == {"owner_name": "Robin"}
+
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_home_reads_kept_workflow_files_and_recommends_a_working_choice(home_case, monkeypatch, kind):
+    from gateway import engine_inventory
+
+    case = home_case
+    engine = "service"
+    source = engine_inventory.Source("http://127.0.0.1:1/object_info")
+    now = 1000
+    missing, working = "first-model", "second-model"
+    case.health = {"_availability_evidence": {engine: {"status": "up"}}}
+    case.workflows = tuple(SimpleNamespace(
+        id=name, supported_backends=(engine,), manifest={}, facts={},
+        contract={"bindings": {engine: {"requires": {"models": [
+            {"role": "diffusion_model", "path": f"{name}.safetensors"},
+        ]}}}},
+    ) for name in (missing, working))
+    planned = (missing,)
+    case.capabilities_override = lambda _identity: [
+        Capability(intent=f"{kind}.generate", backend=engine, model=name, workflow=name,
+                   input_modalities=("text",), output_modalities=(kind,))
+        for name in planned
+    ]
+    monkeypatch.setattr(engine_inventory, "_KEPT", {})
+    monkeypatch.setattr(engine_inventory, "refresh_all", lambda *_a, **_kw: pytest.fail("Home refreshed the inventory"))
+    engine_inventory.store(engine, engine_inventory.NodeInventory(
+        node_classes=frozenset(), model_names=(f"{working}.safetensors",), fetched_at=now, url=source.url,
+    ))
+    case.inventories = lambda: engine_inventory.fresh_all(now=now, sources={engine: source})
+
+    def read_home():
+        response = case.http.get("/me/api/home")
+        assert response.status_code == 200, response.text
+        row, = response.json()["capabilities"]
+        return row
+
+    blocked = read_home()
+    assert (blocked["available"], blocked["status"], blocked["reason_code"]) == (
+        False, "unavailable", "required_file_missing",
+    )
+    assert "missing" not in blocked["availability"]
+    assert f"{missing}.safetensors" not in str(blocked)
+
+    planned = (missing, working)
+    choice = read_home()
+    assert (choice["status"], choice["use_name"], choice["use_names"]) == ("ready", working, [working])
+
+    planned = (missing,)
+    now += engine_inventory.MAX_AGE_S
+    restored = read_home()
+    assert (restored["status"], restored["use_name"]) == ("ready", missing)
+
 
 # Required media inputs are per manifest input, not one per modality.
 def _required_media_case(manifest, monkeypatch):

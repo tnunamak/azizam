@@ -298,6 +298,8 @@ export function capabilityView(
   });
   const code = String(input.reason_code || "").toLowerCase();
   const status = String(input.status || "").toLowerCase();
+  if (code === "required_file_missing")
+    return make("down", availabilityReason(status, code) ?? null, { word: "Missing files" });
   if (code === "unavailable_disabled")
     return make("off", "Turned off by the owner.");
   if (code === "unavailable_held")

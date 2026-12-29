@@ -147,6 +147,7 @@ def project_capability(
     service_records: Mapping[str, Any],
     evidence: Mapping[str, Mapping[str, Any]],
     records: Mapping[str, WorkflowRecord],
+    inventories: Mapping[str, Any] | None = None,
 ) -> AvailabilityProjection:
     """The state of one capability: of the engine that runs it, or of the engines a gateway-composed workflow needs."""
     record = records.get(capability.workflow or capability.resolved_workflow or "")
@@ -157,10 +158,12 @@ def project_capability(
         )
     requirements = requirements_of(record.contract) if record else None
     if capability.backend == "gateway" and isinstance(requirements, Mapping):
-        return _project_required_dependencies(capability, requirements, records, service_records, evidence)
-    engine = workflow_engine(service_records, capability.backend, record.id) if record else None
-    return project_service(engine or capability.backend, service_records=service_records, evidence=evidence,
-                           fallback_capability=capability)
+        projection = _project_required_dependencies(capability, requirements, records, service_records, evidence)
+    else:
+        engine = workflow_engine(service_records, capability.backend, record.id) if record else None
+        projection = project_service(engine or capability.backend, service_records=service_records, evidence=evidence,
+                                     fallback_capability=capability)
+    return _with_missing_files(projection, record, service_records, inventories, evidence)
 
 
 def project_capabilities(
@@ -189,10 +192,8 @@ def project_capabilities(
                 health="unhealthy",
             ))
             continue
-        projection = _with_missing_files(
-            project_capability(capability, service_records=service_records, evidence=evidence, records=records),
-            records.get(capability.workflow or capability.resolved_workflow or ""), service_records, inventories,
-            evidence)
+        projection = project_capability(capability, service_records=service_records, evidence=evidence, records=records,
+                                        inventories=inventories)
         lifecycle, health = _capability_states(projection)
         out.append(replace(
             capability,

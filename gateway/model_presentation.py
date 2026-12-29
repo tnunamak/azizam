@@ -495,6 +495,11 @@ def group_product_capabilities(rows: list[dict[str, Any]], *,
     rank = {"ready": 6, "idle": 5, "starting": 4, "busy": 3, "degraded": 2, "unknown": 1, "unavailable": 0}
     result = []
     for kind, candidates in grouped.items():
+        if kind in {"image", "video"}:
+            missing = [row for row in candidates if row.get("reason_code") == "required_file_missing"]
+            if missing:
+                usable = [row for row in candidates if row.get("status") != "unavailable"]
+                candidates = usable or missing
         def preference(row):
             status = row.get("status", (row.get("availability") or {}).get("status"))
             name = row.get("use_name")

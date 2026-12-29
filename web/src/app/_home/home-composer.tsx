@@ -31,6 +31,7 @@ import { capabilityMeta } from "@/components/product/readiness";
 import { productApi, type ModelsCatalog } from "@/lib/product-api";
 import { modelDisplayName, prettifyModelId } from "@/lib/model-name";
 import type { CapabilityStateKey, CapabilityView } from "@/lib/capability-state";
+import { FILE_MISSING_NOTE } from "@/lib/workflow-availability";
 import type { HomeCapability } from "./home-api";
 import { rememberMade, storeHomeHandoff } from "./handoff";
 import { AttachFileButton, HomeMediaInput, PickedFileChip, SlotControl, type PasteTakers, type PickedFrom } from "./home-media-input";
@@ -79,6 +80,12 @@ function stateNotice(
   ownerName: string | null,
 ): { text: string; action: { label: string; href: string } | null } | null {
   if (!view || USABLE.has(view.state)) return null;
+  if (row.reason_code === "required_file_missing") {
+    return {
+      text: owner ? FILE_MISSING_NOTE : view.detail ?? FILE_MISSING_NOTE,
+      action: owner ? { label: "Open Engines", href: "/engines/" } : null,
+    };
+  }
   const label = capabilityLabel(row);
   const who = ownerName ?? "the gateway owner";
   if (view.held)
@@ -192,8 +199,12 @@ export function HomeComposer({
   const selected = selectedRow(rows, views, chosenKind);
   const kind = selected ? kindOf(selected) : "";
   const recommended = selected?.use_name ?? selected?.recommended_model ?? selected?.title ?? null;
+  const pickerNames = selected
+    ? [...new Set([recommended, ...(selected.use_names ?? [])].filter((name): name is string => Boolean(name)))]
+    : [];
   const [modelChoice, setModelChoice] = useState<Record<string, string>>({});
-  const model = (kind && modelChoice[kind]) || recommended;
+  const remembered = kind && modelChoice[kind];
+  const model = remembered && pickerNames.includes(remembered) ? remembered : recommended;
   const [prompt, setPrompt] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const usesCatalog = pickerOpen || (model !== null && model !== recommended);
@@ -371,9 +382,6 @@ export function HomeComposer({
     startWork();
   }
 
-  const pickerNames = selected
-    ? [...new Set([recommended, ...(selected.use_names ?? [])].filter((name): name is string => Boolean(name)))]
-    : [];
   const nameOf = (name: string) => {
     if (selected && name === recommended && selected.title) return selected.title;
     const entry = catalogRowFor(name);
