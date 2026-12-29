@@ -94,7 +94,6 @@ class OpenedTurn:
     shape: str = ""
     resolved_model: str = ""
     max_request_seconds: float | None = None   # the record's cap on audio in one request; None = the session default
-    answered: asyncio.Event = field(default_factory=asyncio.Event, compare=False)
 
 
 class Vad(Protocol):
@@ -692,11 +691,9 @@ class TranscriptionSession:
             await opened.turn.abort()
 
     async def _finish_rotated(self, item: Item, opened: OpenedTurn) -> None:
-        """Bound the previous request even when the client keeps dictating for hours."""
+        """End the audio body. The engine has its own deadline, and the item's final wait starts at commit."""
         try:
-            async with asyncio.timeout(self._deps.final_wait_s):
-                await opened.turn.finish()
-                await opened.answered.wait()
+            await opened.turn.finish()
         except Exception as error:
             await self._request_failed(item, opened, error)
 
@@ -905,8 +902,6 @@ class TranscriptionSession:
                     await self._consume(item, opened)
                 except Exception as error:
                     await self._request_failed(item, opened, error)
-                finally:
-                    opened.answered.set()
             if item.state == "abandoned":
                 return
             await item.committed.wait()

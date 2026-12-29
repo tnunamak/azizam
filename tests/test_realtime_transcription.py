@@ -104,18 +104,20 @@ class ManualCommitSequences(EngineCase):
                 self.assertEqual([record.status for record in rig.turn_records], ["failed", "succeeded"])
                 self.assertTrue(rig.turns[0]._closed)
 
-    async def test_a_rotated_request_times_out_before_commit_and_later_deltas_arrive(self) -> None:
+    async def test_a_hung_rotated_request_is_cut_when_the_committed_item_times_out(self) -> None:
         self.engine.mode = "hang"
         rig = await self.rig(idle_rotate_s=0.05, final_wait_s=0.15)
         await rig.send(UPDATE_MANUAL)
         await rig.append(400, speech=True)
-        await rig.wait_for(lambda: self.engine.requests and self.engine.requests[0].client_closed, timeout=1)
-        count = len(rig.of(DELTA))
+        await rig.wait_for(lambda: self.engine.requests and self.engine.requests[0].terminated, timeout=1)
+        await asyncio.sleep(0.2)
+        self.assertFalse(self.engine.requests[0].client_closed)
         self.engine.mode = "settled"
         await rig.append(400, speech=True)
         await rig.send({"type": "input_audio_buffer.commit"})
         await rig.settle_all(timeout=1)
-        self.assertGreater(len(rig.of(DELTA)), count)
+        await rig.wait_for(lambda: self.engine.requests[0].client_closed, timeout=1)
+        self.assertEqual(len(self.engine.requests), 2)
         self.assertEqual([event["error"]["code"] for event in rig.of(FAILED)], ["engine_timeout"])
         self.assertEqual(rig.terminal_ids(), rig.committed_ids())
 
