@@ -1004,7 +1004,7 @@
           "rejected_inputs": {},
           "remote": false,
           "request_id": "<req:1>",
-          "requested_model": null,
+          "requested_model": "krea2-turbo",
           "requested_workflow": "krea2-turbo",
           "resolved_model": null,
           "resolved_workflow": "image.generate.krea2-turbo",

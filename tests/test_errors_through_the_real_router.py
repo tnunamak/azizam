@@ -57,6 +57,11 @@ _HALF = {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "b
          "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Half"}, "finish_reason": None}]}
 # (model, the path the engine is asked) -> the engine's answer, in the words of the engines that run behind Azizam
 ANSWERS = {
+    ("counts", "/v1/embeddings"): {"status": 400, "json": {"error": {
+        "code": "context_length_exceeded", "type": "invalid_request_error",
+        "message": f"This text has 9000 tokens, and the model takes 8192. {ENGINE_WORDS}"}}},
+    ("fits", "/v1/embeddings"): _refusal(
+        400, "This text has 8000 tokens, and the model takes 8192.", "invalid_request_error"),
     ("too-long", "/v1/embeddings"): _refusal(
         500, "input (9002 tokens) is too large to process. increase the physical batch size (current batch size: 8192)", "server_error"),
     ("too-long", "/v1/chat/completions"): _refusal(
@@ -153,6 +158,14 @@ def test_a_text_that_is_too_long_is_named_as_that(ask, form):
     assert response.status_code == 400 and "longer than the model's context window" in _reason(form, response), response.text
     if form in ("embeddings", "chat", "responses"):
         assert response.json()["error"]["code"] == "context_length_exceeded"
+
+
+def test_embedding_refusal_compares_counts_without_repeating_them(ask):
+    response = ask("embeddings", "counts")
+    error = response.json()["error"]
+    assert (response.status_code, error["code"], error["message"]) == (
+        400, "context_length_exceeded", "The request is longer than the model's context window.")
+    assert ask("embeddings", "fits").json()["error"]["code"] != "context_length_exceeded"
 
 
 @pytest.mark.parametrize("form", FORMS)

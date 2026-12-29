@@ -3,7 +3,7 @@
 ## Sub-features
 
 - A picture, speech, a transcript and music asked for directly come back in the same answer: the exact bytes the engine made, the engine's exact transcript of that recording, and the exact words and model the engine received.
-- A transcription that fails is refused, and its record in Activity is where its reason belongs.
+- When the speech engine refuses a recording because it detected no speech, the caller and Activity get the same explanation in the gateway's own words.
 - A picture asked for as a job is accepted with the job's location, its card reaches succeeded with progress 100 and one picture asset, its events are listed, and the content document's signed URL serves the picture without an API key. The same picture is then looked for in Activity, Usage, the receipt's address, the job card, the Library and the download, and every place names the same request, model, app and file.
 - A video asked for as a job at 720x1280 returns a video object, the engine is asked for that shape on its grid, its card reaches completed with progress 100 and a completion time, and its content is a film of exactly that size. Deleting the video with its key takes it out of the Library and its addresses stop serving it.
 - A job the engine holds is shown as running, with no invented progress, and its content answers not-ready. A job that waits behind it is canceled at once. The running one says that the cancellation was asked for, keeps the engine until the engine is done, and then ends as canceled with no file.

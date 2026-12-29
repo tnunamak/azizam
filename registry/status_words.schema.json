@@ -35,6 +35,7 @@
             "gpu_budget_var",
             "output_root_key",
             "output_video_key",
+            "video_alias_pattern",
             "queue_running_series",
             "queue_pending_series",
             "dir_env",
@@ -100,6 +101,10 @@
             },
             "output_video_key": {
               "type": "string",
+              "minLength": 1
+            },
+            "video_alias_pattern": {
+              "type": ["string", "null"],
               "minLength": 1
             },
             "queue_running_series": {
