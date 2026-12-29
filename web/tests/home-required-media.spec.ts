@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
-import * as presentation from "../src/app/_home/presentation.ts";
+import { test } from "vitest";
+import * as presentation from "@/app/_home/presentation";
 
 test("Home truthfully explains required files beyond its shown slots", () => {
   assert.equal(typeof presentation.homeMediaLimitNotice, "function");
@@ -16,10 +16,10 @@ test("Home truthfully explains required files beyond its shown slots", () => {
 });
 
 test("README makes overlap settings persistent like the first-run guide", () => {
-  const root = new URL("../../", import.meta.url);
-  const readme = readFileSync(new URL("README.md", root), "utf8");
-  const guide = readFileSync(new URL("docs/FIRST_RUN_SETUP.md", root), "utf8");
+  const readme = readFileSync("../README.md", "utf8");
+  const guide = readFileSync("../docs/FIRST_RUN_SETUP.md", "utf8");
   assert.match(guide, /Write them in `\.env`/);
   const note = readme.split("\n").find(line => line.includes("Pool overlaps"));
+  assert.ok(note);
   assert.match(note, /Write them in `\.env`.*next start uses the old ones/);
 });

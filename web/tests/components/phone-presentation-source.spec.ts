@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 
-const composer = readFileSync(new URL("../../src/app/_home/home-composer.tsx", import.meta.url), "utf8");
-const models = readFileSync(new URL("../../src/app/models/models-client.tsx", import.meta.url), "utf8");
+const composer = readFileSync("src/app/_home/home-composer.tsx", "utf8");
+const models = readFileSync("src/app/models/models-client.tsx", "utf8");
 
 test("the phone composer shows the full reason a request is waiting", () => {
   const line = composer.split("\n").find((line) => line.includes(">{waitingFor}</p>"));
