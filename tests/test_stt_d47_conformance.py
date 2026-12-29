@@ -1,10 +1,14 @@
 """D47 conformance against real, synthetic audio; no inference engines."""
 
 import asyncio
+import functools
+import hashlib
 import json
+import random
 import struct
 import subprocess
 import wave
+from array import array
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -31,15 +35,34 @@ def wav(path, seconds, rate=16000, channels=1):
     return path
 
 
-@pytest.fixture
-def misleading_audio(tmp_path):
-    """Matroska Duration is advisory: mutate it without changing any PCM packet."""
-    source = wav(tmp_path / "source.wav", 0.6)
-    container = tmp_path / "original.mka"
+DURATION_ELEMENT = b"\x44\x89\x88"
+# sha256 of the input-seek noise as the grid generated it inline before it was shared (little-endian int16).
+SEEDED_NOISE_SHA256 = {
+    1: "f9c7a23d128d5512a742e4275ac24f403dbfbec740bd55cd849ea53dffbc2d50",
+    2: "c041de6c268ba9ad07711ce27ba88f91e51369c02684ce5db7c21be271f32f2a",
+}
+
+
+@pytest.fixture(scope="module")
+def matroska_input(tmp_path_factory):
+    """The silent 0.6 s source and its PCM Matroska encode, as immutable bytes: encoded once per worker."""
+    directory = tmp_path_factory.mktemp("matroska-input")
+    source = wav(directory / "source.wav", 0.6)
+    container = directory / "original.mka"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-c:a", "pcm_s16le",
                     str(container)], check=True, capture_output=True)
-    data = container.read_bytes()
-    offset = data.index(b"\x44\x89\x88")
+    return source.read_bytes(), container.read_bytes()
+
+
+@pytest.fixture
+def misleading_audio(tmp_path, matroska_input):
+    """Matroska Duration is advisory: mutate it without changing any PCM packet."""
+    source_bytes, data = matroska_input
+    # Each case writes its own copies; the shared bytes are never edited, only sliced into a new file.
+    source = tmp_path / "source.wav"
+    source.write_bytes(source_bytes)
+    (tmp_path / "original.mka").write_bytes(data)
+    offset = data.index(DURATION_ELEMENT)
 
     def make(duration):
         path = tmp_path / f"duration-{duration}.mka"
@@ -47,11 +70,58 @@ def misleading_audio(tmp_path):
             path.write_bytes(subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(source),
                 "-c:a", "flac", "-f", "matroska", "pipe:1"]))
             return path
-        element = b"\x44\x89\x88" + struct.pack(">d", duration * 1000)
+        element = DURATION_ELEMENT + struct.pack(">d", duration * 1000)
         path.write_bytes(data[:offset] + element + data[offset + 11:])
         return path
 
     return make
+
+
+def test_each_duration_case_is_the_shared_container_with_only_its_duration_changed(tmp_path, matroska_input, misleading_audio):
+    source_bytes, data = matroska_input
+    shared = hashlib.sha256(data).hexdigest()
+    offset = data.index(DURATION_ELEMENT)
+
+    def decode(path):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "pipe:1"])
+
+    assert (tmp_path / "source.wav").read_bytes() == source_bytes
+    pcm = decode(tmp_path / "source.wav")
+    for duration in (0.1, 10.0):
+        path = misleading_audio(duration)
+        made = path.read_bytes()
+        assert path.parent == tmp_path and len(made) == len(data)
+        assert made[:offset] == data[:offset] and made[offset + 11:] == data[offset + 11:]
+        assert made[offset:offset + 11] == DURATION_ELEMENT + struct.pack(">d", duration * 1000)
+        assert decode(path) == pcm, duration
+    # The missing-duration case is its own real FLAC encode of this case's source, not a slice of the shared bytes.
+    flac = misleading_audio(None).read_bytes()
+    assert b"A_FLAC" in flac and b"A_PCM" not in flac and b"A_PCM" in data
+    assert hashlib.sha256(matroska_input[1]).hexdigest() == shared, "no case edits the shared container"
+
+
+@functools.lru_cache(maxsize=None)
+def seeded_noise(channels):
+    """The input-seek grid's 12 s of seeded 48 kHz noise, generated once per channel layout in this worker."""
+    rng = random.Random(47)
+    return array("h", (rng.randrange(-12000, 12000) for _ in range(48000 * 12 * channels))).tobytes()
+
+
+def shared_seek_noise_is_the_seeded_source_the_grid_always_used_case(channels):
+    samples = seeded_noise(channels)
+    assert isinstance(samples, bytes), "immutable, so no case can edit what the next one reads"
+    assert len(samples) == 48000 * 12 * 2 * channels
+    assert hashlib.sha256(samples).hexdigest() == SEEDED_NOISE_SHA256[channels]
+    assert seeded_noise(channels) is samples
+    if channels == 2:
+        # Interleaved left, right: the two channels are different sequences, so swapping them changes the bytes.
+        assert samples[0::4] + samples[1::4] != samples[2::4] + samples[3::4]
+
+
+def test_shared_seek_noise_is_the_seeded_source_the_grid_always_used(subtests):
+    for channels in (1, 2):
+        with subtests.test(channels=channels):
+            shared_seek_noise_is_the_seeded_source_the_grid_always_used_case(channels)
 
 
 @pytest.mark.parametrize("metadata_duration", [None, 0.1, 10.0])
@@ -617,16 +687,12 @@ def test_normalized_wav_decode_is_bounded_and_path_checked(tmp_path):
 @pytest.mark.parametrize("extension,codec", [("wav", "pcm_s16le"), ("flac", "flac"), ("mp3", "libmp3lame"), ("webm", "libopus")])
 @pytest.mark.parametrize("channels", [1, 2])
 def test_input_seek_preserves_planning_samples(tmp_path, extension, codec, channels):
-    import random
-    from array import array
     async def run():
         rate = 48000
-        rng = random.Random(47)
-        samples = array("h", (rng.randrange(-12000, 12000) for _ in range(rate * 12 * channels)))
         original = tmp_path / "original.wav"
         with wave.open(str(original), "wb") as audio:
             audio.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
-            audio.writeframes(samples.tobytes())
+            audio.writeframes(seeded_noise(channels))
         source = tmp_path / f"source.{extension}"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(original), "-c:a", codec, str(source)],
                        check=True, capture_output=True)

@@ -1,8 +1,6 @@
 """Pure display ordering: only rows already allowed for the model compete."""
 from itertools import product
 
-import pytest
-
 from gateway import models_catalog
 from gateway.capabilities import Capability
 
@@ -20,14 +18,13 @@ def row(state, backend, *, allowed=True, reason=None, required=False):
                       policy_available=allowed, availability=availability)
 
 
-@pytest.mark.parametrize("left,right", product(STATES, repeat=2))
-def test_best_engine_in_either_order(left, right):
-    a, b = row(left, "a"), row(right, "b")
-    best = min((left, right), key=STATES.index)
-    for rows in ([a, b], [b, a]):
-        result = models_catalog._availability(rows, target=None)
-        assert result["status"] == best
-        assert result["available"] == (best not in ("unknown", "unavailable"))
+def test_best_engine_in_either_order():
+    for left, right in product(STATES, repeat=2):
+        rows = [row(left, "a"), row(right, "b")]
+        best = min((left, right), key=STATES.index)
+        for given in (rows, rows[::-1]):
+            result = models_catalog._availability(given, target=None)
+            assert (result["status"], result["available"]) == (best, best not in ("unknown", "unavailable")), (left, right)
 
 
 def test_missing_file_only_wins_with_no_better_engine():
