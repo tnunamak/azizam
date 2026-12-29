@@ -32,7 +32,7 @@ from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse, Response
 
 from gateway.capabilities import Capability
-from gateway.availability import project_service
+from gateway.availability import FILE_MISSING, project_service
 from gateway.capability_ids import CAPABILITY_ALIAS_HIDES_NAMES, MODEL_KINDS, load_ui_presentation
 from gateway.local_capabilities import build_local_capabilities
 from gateway.model_presentation import (CAPABILITY_LABELS, LISTED_METADATA_KEY, RECOMMENDED_ALIASES, capability_presentation, product_capability,
@@ -875,17 +875,11 @@ def _availability(
                          and (cap.availability.get("evidence") or {}).get("kind") == "required"), None)
         if composed is not None:
             return dict(composed)
-        declared_unavailable = next(
-            (
-                cap.availability
-                for cap in capabilities
-                if isinstance(cap.availability, Mapping)
-                and cap.availability.get("available") is False
-            ),
-            None,
-        )
-        if isinstance(declared_unavailable, Mapping):
-            return dict(declared_unavailable)
+        unavailable = [cap.availability for cap in capabilities
+                       if isinstance(cap.availability, Mapping) and cap.availability.get("available") is False]
+        if unavailable:
+            # A missing file is what the person can repair, so it goes before an engine that is only down or off.
+            return dict(next((item for item in unavailable if item.get("reason_code") == FILE_MISSING), unavailable[0]))
         projected_service_id = service_id or _first_backend(capabilities) or ""
         projection = project_service(
             projected_service_id,

@@ -85,8 +85,10 @@ Without `offer` in its config the service offers `still-minute` only. The others
    In six tries a lock of hair or a curtain came in from outside; the border then read 15 to 98, and at most 4.5 in all other clips.
    Its cause was the words ("a strand of her hair shifts"): every seed overdid it. So a new try takes the words of a part that
    passed, and the model that writes the words is told to leave hair, curtains, cloth and hands
-   alone ("her fingers tighten a touch" became a thumbs-up, which no check sees). MiniMax H3 has no film yet. Known to pass today: a face or another small place that changes in mid-clip, a flash of two frames,
-   and the join in the finished file, which is measured only for its length.
+   alone ("her fingers tighten a touch" became a thumbs-up, which no check sees). MiniMax H3 has no film yet. Known to pass today: a face or another small place that changes in mid-clip, a flash of three frames or more,
+   and the join in the finished file, which is measured only for its length. The flash check holds one frame against its two
+   neighbours, and two frames in a row against the frame before and the frame after both, when both are lighter or both darker
+   than those two; so a fade, or a change that stays at a new level, reads no higher than one frame against its neighbours.
 6. **A bad clip** is made again with another seed and the words of a part that passed: up to 3 tries, 4 with a sound. After that:
    - loop without sound: a good clip from elsewhere in the video stands in for it, also one that is made later: the least used one,
      and of those the farthest away. This is for at most a third of the parts (`most_repeated`). After that a part keeps its own best

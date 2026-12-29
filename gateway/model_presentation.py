@@ -25,6 +25,7 @@ _PRESENTATION_WORDS_PATH = Path(__file__).resolve().parents[1] / "registry/prese
 _PRESENTATION_LIST_KEYS = (
     "provider_suffixes", "engine_prefixes", "engine_tails", "parenthesized_hardware",
     "hardware_label_suffixes", "bare_titles", "technical_patterns", "primary_chat_names",
+    "home_inventory_capabilities",
 )
 _PRESENTATION_KEYS = (
     "schema_version", *_PRESENTATION_LIST_KEYS, "capability_engine_suffixes", "acronyms", "unclassified", "admin_surface",
@@ -76,6 +77,8 @@ def _load_presentation_words(path: Path) -> Mapping[str, Any]:
         for index, word in enumerate(loaded[key]):
             if word in seen:
                 fail(f"{key}[{index}]", "duplicate word")
+            if key == "home_inventory_capabilities" and word not in CAPABILITY_LABELS:
+                fail(f"{key}[{index}]", "unknown capability")
             seen.add(word)
     key = "chat_profile_descriptions"
     rows = raw[key]
@@ -139,6 +142,7 @@ def _load_presentation_words(path: Path) -> Mapping[str, Any]:
 
 
 PRESENTATION_WORDS = _load_presentation_words(_PRESENTATION_WORDS_PATH)
+HOME_INVENTORY_CAPABILITIES = frozenset(PRESENTATION_WORDS["home_inventory_capabilities"])
 
 
 def unclassified_capability_words() -> tuple[str, str]:
@@ -495,6 +499,11 @@ def group_product_capabilities(rows: list[dict[str, Any]], *,
     rank = {"ready": 6, "idle": 5, "starting": 4, "busy": 3, "degraded": 2, "unknown": 1, "unavailable": 0}
     result = []
     for kind, candidates in grouped.items():
+        if kind in HOME_INVENTORY_CAPABILITIES:
+            missing = [row for row in candidates if row.get("reason_code") == "required_file_missing"]
+            if missing:
+                usable = [row for row in candidates if row.get("status") != "unavailable"]
+                candidates = usable or missing
         def preference(row):
             status = row.get("status", (row.get("availability") or {}).get("status"))
             name = row.get("use_name")

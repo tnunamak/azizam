@@ -23,6 +23,13 @@ import { isNetworkFailure } from "@/lib/network-error";
 import { preferredTerms } from "@/lib/terms";
 import { capabilityMemberLabels, capabilityModelsExplainers } from "@/lib/capability-words";
 import { ADD_ENGINE, availabilityReason, NEEDS_ENGINE } from "@/lib/status-copy";
+import {
+  FILE_MISSING_NOTE,
+  MEMBER_SETUP_NOTE,
+  workflowAvailabilityView,
+  type WorkflowAvailability,
+  type WorkflowFix,
+} from "@/lib/workflow-availability";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -263,6 +270,28 @@ function needsEngine(row: CatalogRow): boolean {
   return row.availability.reason_code === "engine_not_connected";
 }
 
+/** The catalog's availability with what the gateway adds for a model that needs files (the generated type leaves it out). */
+type ModelAvailability = CatalogRow["availability"] & Pick<WorkflowAvailability, "missing" | "engine">;
+
+/** Unavailable because a file or add-on it needs is not installed on its engine. */
+function filesMissing(row: CatalogRow): boolean {
+  return availabilityState(row) === "unavailable" && row.availability.reason_code === "required_file_missing";
+}
+
+/**
+ * The details' words for missing files, as the Workflows page words them: the files or add-ons by name and its
+ * Engines link for whoever manages engines, the general help for anyone else. With neither names nor the gateway's
+ * own reason it names no file and no engine.
+ */
+function missingFilesHelp(row: CatalogRow, viewerAdmin: boolean): { text: string; fix: WorkflowFix | null } {
+  const availability = row.availability as ModelAvailability;
+  const view = workflowAvailabilityView(availability, { owner: viewerAdmin, engineBinding: availability.engine });
+  if (!viewerAdmin) return { text: view.text ?? MEMBER_SETUP_NOTE, fix: null };
+  const named = availability.missing?.some(({ name }) => name.trim());
+  if (!named && !availability.reason?.trim()) return { text: FILE_MISSING_NOTE, fix: null };
+  return { text: view.text ?? FILE_MISSING_NOTE, fix: view.fix };
+}
+
 /** When the owner plans to give the model back, if they said so. */
 function plannedEnd(row: CatalogRow): string | undefined {
   return (row.availability as CatalogRow["availability"] & { resumes_at?: string }).resumes_at;
@@ -293,6 +322,7 @@ function statusWords(row: CatalogRow): { label: string; icon: typeof Check; tone
   const state = availabilityState(row);
   if (isHeld(row)) return { label: "Off for now", icon: CircleSlash, tone: "text-muted-foreground" };
   if (needsEngine(row)) return { label: NEEDS_ENGINE, icon: CircleSlash, tone: "text-muted-foreground" };
+  if (filesMissing(row)) return { label: "Missing files", icon: CircleSlash, tone: "text-destructive" };
   if (state === "unknown" && row.availability.measured) {
     return { label: "Couldn't check", icon: CircleHelp, tone: "text-muted-foreground" };
   }
@@ -729,7 +759,10 @@ function DetailSheet({
   knownNames: ReadonlySet<string>;
   browserOrigin: string;
 }) {
-  const action = row ? availabilityAction(row, viewerAdmin) : null;
+  const missingFiles = row && filesMissing(row) ? missingFilesHelp(row, viewerAdmin) : null;
+  const action = missingFiles
+    ? missingFiles.fix && { label: missingFiles.fix.action, href: missingFiles.fix.href }
+    : row ? availabilityAction(row, viewerAdmin) : null;
   const timing = row ? timingLabel(row) : undefined;
   const locality = row ? localityLabel(row) : undefined;
   const title = row ? modelTitle(row) : undefined;
@@ -802,7 +835,14 @@ function DetailSheet({
               <section className="space-y-3">
                 <h3 className="text-body font-medium">Availability</h3>
                 <div className="flex flex-col items-start gap-3">
-                  <Availability row={row} />
+                  {missingFiles ? (
+                    <div className="text-meta space-y-1">
+                      <QuietStatus row={row} />
+                      <p className="text-muted-foreground">{missingFiles.text}</p>
+                    </div>
+                  ) : (
+                    <Availability row={row} />
+                  )}
                   {action && (
                     <Button variant="outline" size="sm" asChild>
                       <a href={action.href}>{action.label}</a>

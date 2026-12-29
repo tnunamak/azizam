@@ -934,7 +934,10 @@ def _availability(capabilities: list[Capability]) -> dict[str, Any]:
     projected = [cap for cap in capabilities if isinstance(cap.availability, Mapping) and cap.policy_available]
     if projected:
         rank = {"ready": 6, "idle": 5, "starting": 4, "busy": 3, "degraded": 2, "unknown": 1, "unavailable": 0}
-        selected = max(projected, key=lambda cap: rank.get(str(cap.availability.get("status")), 0))
+        selected = max(projected, key=lambda cap: (
+            rank.get(str(cap.availability.get("status")), 0),
+            cap.availability.get("reason_code") == FILE_MISSING,
+        ))
         result = dict(selected.availability)
         status = str(result.get("status") or "unknown")
         evidence = result.get("evidence") or {}

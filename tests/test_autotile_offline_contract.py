@@ -190,5 +190,62 @@ class AutotileOfflineContractTests(unittest.TestCase):
             self.assertEqual({path.stem for path in out.iterdir()}, {*earlier, "b"})
 
 
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "requires local NumPy for CPU fixture math")
+class AutotilePixelTests(unittest.TestCase):
+    def test_mixed_quadrants_sample_inpainted_regions(self):
+        import numpy as np
+        composite = load_skill_script("build_dualgrid.py", np)["composite_tile"]
+        palette = {"filled": np.full((4, 4, 3), 10, dtype=np.uint8),
+                   "empty": np.full((4, 4, 3), 20, dtype=np.uint8)}
+        slices = {"TL": (slice(0, 2), slice(0, 2)), "TR": (slice(0, 2), slice(2, 4)),
+                  "BL": (slice(2, 4), slice(0, 2)), "BR": (slice(2, 4), slice(2, 4))}
+        opposite = {"TL": "BR", "TR": "BL", "BL": "TR", "BR": "TL"}
+        for corner in slices:
+            arr = np.full((4, 4, 3), 99, dtype=np.uint8)  # generated sentinel
+            arr[slices[corner]] = 10
+            arr[slices[opposite[corner]]] = 20
+            palette["trans_" + corner] = arr
+        for bits in range(16):
+            out = composite(palette, bits, 4)
+            for i, corner in enumerate(slices):
+                a = bool(bits & (1 << i))
+                b = bool(bits & (1 << (3-i)))
+                expected = 99 if a != b else 10 if a else 20
+                self.assertTrue(np.all(out[slices[corner]] == expected), (bits, corner))
+
+    def test_same_color_transition_keeps_known_alpha_corners(self):
+        import numpy as np
+        alpha = load_skill_script("build_layered.py", np)["add_alpha_for_layer"]
+        with TemporaryDirectory() as tmp:
+            p = Path(tmp) / "tile.png"
+            corners = {"NW": ((0, 0), (3, 3)), "NE": ((3, 0), (0, 3)),
+                       "SW": ((0, 3), (3, 0)), "SE": ((3, 3), (0, 0))}
+            for corner, (filled, empty) in corners.items():
+                Image.new("RGB", (4, 4), (42, 42, 42)).save(p)
+                alpha(p, corner, 4)
+                with Image.open(p) as im:
+                    self.assertEqual(im.getpixel(filled), (42, 42, 42, 255))
+                    self.assertEqual(im.getpixel(empty), (42, 42, 42, 0))
+
+    def test_palette_composite_maps_generated_colors_to_reference_palette(self):
+        import numpy as np
+        composite = load_skill_script("edge_stitch.py", np)["hard_post_composite"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref, generated, mask, out = (root / n for n in ("ref.png", "generated.png", "mask.png", "out.png"))
+            palette = [255, 0, 0, 0, 0, 255] + [0] * 762
+            image = Image.new("P", (2, 1), 0)
+            image.putpalette(palette)
+            image.save(ref, transparency=0)
+            Image.new("RGB", (2, 1), (0, 0, 245)).save(generated)
+            m = Image.new("L", (2, 1), 0); m.putpixel((1, 0), 255); m.save(mask)
+            composite(ref, generated, mask, out)
+            with Image.open(out) as result:
+                self.assertEqual(result.mode, "P")
+                self.assertEqual([result.getpixel((0, 0)), result.getpixel((1, 0))], [0, 1])
+                self.assertEqual(result.getpalette(), palette)
+                self.assertEqual(result.info.get("transparency"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

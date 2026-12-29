@@ -1421,6 +1421,11 @@
       "source": "protocol_frontends.yml",
       "key": "frontends[9]:mesh-glb",
       "reason": "Admission, runtime policy and receipt bindings need defined operation targets and closed relation field contracts; they are not spelling equivalences."
+    },
+    {
+      "source": "protocol_frontends.yml",
+      "key": "input_contract",
+      "reason": "Compatibility input mappings are not operation facts."
     }
   ]
 }

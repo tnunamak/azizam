@@ -95,3 +95,95 @@ def test_a_map_of_a_commit_that_head_does_not_contain_is_refused(command, monkey
     monkeypatch.setattr(command.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 1, "", ""))
     with pytest.raises(SystemExit, match="does not contain"):
         command.fetched_map()
+
+
+def real_git(root: Path):
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *args], check=True, text=True, capture_output=True).stdout
+    return git
+
+
+@pytest.fixture
+def worktree(command, monkeypatch, tmp_path):
+    """The command's files committed to a real repository, so that the working tree can differ from HEAD."""
+    git = real_git(tmp_path)
+    monkeypatch.setattr(command, "git", git)
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    for name, body in {".gitignore": "*.log\n", "gateway/people.py": "A = 1\n", "docs/notes.md": "notes\n"}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(body)
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    return tmp_path
+
+
+def test_local_counts_staged_unstaged_and_new_files_and_not_ignored_ones(command, worktree):
+    (worktree / "docs" / "notes.md").write_text("staged only\n")
+    command.git("add", "docs/notes.md")
+    (worktree / "gateway" / "people.py").write_text("A = 2\n")
+    command.git("add", "gateway/people.py")
+    (worktree / "gateway" / "people.py").write_text("A = 3\n")  # staged and unstaged differ
+    (worktree / "web" / "src" / "lib" / "files.ts").write_text("readFileSync()")  # unstaged
+    (worktree / "docs" / "new.md").write_text("new\n")  # not tracked
+    (worktree / "debug.log").write_text("ignored\n")
+    tree = command.testmap_select.WorkTree(worktree)
+    assert [name for _, name in tree.changed_since("main")] == [
+        "docs/new.md", "docs/notes.md", "gateway/people.py", "web/src/lib/files.ts"]
+    assert command.changed_files("main") == []  # by commit nothing changed yet
+
+
+def test_a_clean_tree_gives_the_same_list_in_both_modes(command, worktree):
+    (worktree / "gateway" / "people.py").write_text("A = 2\n")
+    command.git("commit", "-q", "-am", "change")
+    command.git("branch", "-f", "base", "HEAD~1")
+    tree = command.testmap_select.WorkTree(worktree)
+    assert [name for _, name in tree.changed_since("base")] == command.changed_files("base") == ["gateway/people.py"]
+
+
+def test_local_feeds_one_list_to_python_web_and_the_count(command, worktree, monkeypatch, capsys):
+    (worktree / "docs" / "new.md").write_text("new\n")
+    (worktree / "gateway" / "people.py").write_text("A = 2\n")
+    seen: dict[str, list[str]] = {}
+
+    def python(changed):
+        seen["python"] = changed
+        return []
+
+    def web(changed):
+        seen["web"] = changed
+        return [], "no web file changed"
+
+    monkeypatch.setattr(command, "affected_python_tests", python)
+    monkeypatch.setattr(command, "web_tests", web)
+    monkeypatch.setattr(command.sys, "argv", ["test-affected", "--local", "--list", "--base", "main"])
+    assert command.main() == 0
+    out = capsys.readouterr().out
+    assert seen["python"] == seen["web"] == ["docs/new.md", "gateway/people.py"]
+    assert "2 changed file(s)" in out and "checked: the working tree as it stands" in out
+    assert command.git("status", "--porcelain") == " M gateway/people.py\n?? docs/new.md\n"  # nothing staged
+
+
+def test_github_runs_a_pushed_commit_so_it_refuses_local(command, monkeypatch, capsys):
+    monkeypatch.setattr(command.sys, "argv", ["test-affected", "--github", "--local"])
+    with pytest.raises(SystemExit):
+        command.main()
+    assert "takes no --local" in capsys.readouterr().err
+
+
+def test_local_runs_a_new_test_when_a_shared_file_changes(command, worktree, monkeypatch, capsys):
+    (worktree / "tests").mkdir()
+    (worktree / "tests" / "conftest.py").write_text("")
+    (worktree / "tests" / "test_new.py").write_text("def test_new(): pass\n")
+    monkeypatch.setattr(command.sys, "argv", ["test-affected", "--local", "--list", "--base", "main"])
+    assert command.main() == 0
+    out = capsys.readouterr().out
+    assert "everything runs" in out and "  tests/test_new.py" in out
+
+
+def test_local_web_selection_does_not_rely_on_vitest_to_find_new_files(command, worktree, monkeypatch, capsys):
+    (worktree / "web" / "src" / "lib" / "new.spec.ts").write_text("test('new', () => {})")
+    monkeypatch.setattr(command.sys, "argv", ["test-affected", "--local", "--list", "--base", "main"])
+    assert command.main() == 0
+    assert "web: all; web code changed in the working tree" in capsys.readouterr().out

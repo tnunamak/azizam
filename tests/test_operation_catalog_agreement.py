@@ -8,6 +8,7 @@ import sys
 import pytest
 import yaml
 
+from scripts import gen_operation_catalog as catalog
 from gateway.operation_catalog import (
     CatalogError, load, project_capability_words, project_media_job_intents,
 )
@@ -423,6 +424,8 @@ def test_conservative_frontend_bindings_are_exact_gaps_not_equivalences():
         "reason": "Admission, runtime policy and receipt bindings need defined operation targets and closed relation field contracts; they are not spelling equivalences.",
     } for section in ("records", "frontends")
       for index, row in enumerate(document[section])]
+    expected.append({"source": source.name, "key": "input_contract",
+                     "reason": "Compatibility input mappings are not operation facts."})
     catalog = load(CATALOG)
     assert [dict(row) for row in catalog.unexpressed if row["source"] == source.name] == expected
     assert set(catalog.operations) == _catalog_intents()
@@ -443,11 +446,13 @@ def test_frontend_gap_does_not_equate_admission_and_runtime_policy(tmp_path):
     assert gaps == [{
         "source": source.name, "key": "records[0]:sample",
         "reason": "Admission, runtime policy and receipt bindings need defined operation targets and closed relation field contracts; they are not spelling equivalences.",
-    }]
+    }, {"source": source.name, "key": "input_contract",
+        "reason": "Compatibility input mappings are not operation facts."}]
     assert all("operation" not in gap and "word" not in gap for gap in gaps)
     for invalid in (
         {**document, "records": [row, row]},
         {**document, "records": [{**row, "registered_routes": [None]}]},
+        {**document, "input_contract": []},
         {**document, "unexpected": {}},
     ):
         source.write_text(yaml.safe_dump(invalid), encoding="utf-8")
@@ -883,3 +888,24 @@ def test_models_quick_tests_are_classified_without_a_gap(tmp_path):
     source.write_text(yaml.safe_dump({**document, "quick_tests": {}}), encoding="utf-8")
     with pytest.raises(ValueError, match="quick tests must be a list"):
         models_catalog_projection(source, [])
+
+
+def test_all_nonmedia_loads_refuse_duplicate_keys(tmp_path):
+    capability = {name: {} for name, _ in (*catalog.PROJECTED, *catalog.UNEXPRESSED)}
+    local = {"schema_version": 1, **{key: [] for key in catalog.LOCAL_LISTS},
+             **{key: {} for key in catalog.LOCAL_DEFAULTS}}
+    models = {"schema_version": 1, "row_id_placeholder": "fixture", "operations": []}
+    cases = [
+        (catalog.generate, capability, "protocol_words: {}\n", ()),
+        (catalog.local_capability_gaps, local, "alias_operations: []\n", ()),
+        (catalog.local_alias_operations, local, "alias_operations: []\n", ({}, [])),
+        (catalog.models_catalog_projection, models, "operations: []\n", ([],)),
+        (catalog.missing_model_operations, models, "operations: []\n", ({}, [])),
+        (catalog.protocol_frontend_gaps, {"records": [], "frontends": []},
+         "input_contract: {fixture: first, fixture: second}\n", ()),
+    ]
+    for check, document, duplicate, args in cases:
+        source = tmp_path / "source.yml"
+        source.write_text(yaml.safe_dump(document) + duplicate, encoding="utf-8")
+        with pytest.raises(yaml.YAMLError, match="duplicate key"):
+            check(source, *args)
