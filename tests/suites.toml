@@ -80,6 +80,21 @@ framework = "pytest"
 case = "tests/test_autotile_offline_contract.py::AutotileOfflineContractTests::test_hard_composite_keeps_ordinary_image_modes"
 reason = "numpy is not in the hermetic lock"
 
+[[skip]]
+framework = "pytest"
+case = "tests/test_autotile_offline_contract.py::AutotilePixelTests::test_mixed_quadrants_sample_inpainted_regions"
+reason = "numpy is not in the hermetic lock"
+
+[[skip]]
+framework = "pytest"
+case = "tests/test_autotile_offline_contract.py::AutotilePixelTests::test_palette_composite_maps_generated_colors_to_reference_palette"
+reason = "numpy is not in the hermetic lock"
+
+[[skip]]
+framework = "pytest"
+case = "tests/test_autotile_offline_contract.py::AutotilePixelTests::test_same_color_transition_keeps_known_alpha_corners"
+reason = "numpy is not in the hermetic lock"
+
 # Design captures (train r106): each saves built pages for a side-by-side check, and skips unless its
 # screenshot directory variable is set (the test.skip in the file names it). The gate never sets it.
 
