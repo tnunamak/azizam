@@ -1728,9 +1728,10 @@ def recent(
                           "COALESCE(json_extract(job_json, '$.metadata.publication_pending'), 0) = 0"]
     params: list[Any] = []
     if mentioning is not None:
-        # First, so that the record of a job without the text is never parsed.
-        clauses.insert(0, "instr(job_json, ?) > 0")
-        params.append(json.dumps(mentioning)[1:-1])
+        # First, so that the record of a job without the text is never parsed. A letter outside ASCII is kept as it is or
+        # as its \u code, depending on what wrote the record.
+        clauses.insert(0, "(instr(job_json, ?) > 0 OR instr(job_json, ?) > 0)")
+        params.extend((json.dumps(mentioning, ensure_ascii=False)[1:-1], json.dumps(mentioning)[1:-1]))
     if app_ids is not None or owner_key_hashes is not None:
         ownership = []
         for field, values in (("app_id", app_ids), ("owner_key_hash", owner_key_hashes)):

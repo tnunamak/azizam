@@ -195,6 +195,10 @@ def test_one_item_is_the_same_as_in_the_full_listing_and_the_others_are_not_buil
     real = me_media._asset_created_at
     monkeypatch.setattr(me_media, "_asset_created_at", lambda path, *rest: (built.append(str(path)), real(path, *rest))[1])
 
+    read: list[list[dict]] = []
+    recent = media_jobs.recent
+    monkeypatch.setattr(media_jobs, "recent", lambda *args, **kwargs: (read.append(recent(*args, **kwargs)), read[-1])[1])
+
     def entries(only: str | None = None) -> list[me_media._Entry]:
         return me_media._media_entries(
             request=None, scope=me_media._member_media_scope(library.alice["id"], library.admin),
@@ -211,9 +215,21 @@ def test_one_item_is_the_same_as_in_the_full_listing_and_the_others_are_not_buil
         built.clear()
         [alone] = entries(asset_id)
         assert len(built) == 1  # not one per item of the Library
+        assert {job["job_id"] for job in read[-1]} == {job["job_id"] for job in read[0] if asset_id in json.dumps(job)}
         assert alone.sort_key == entry.sort_key and alone.build(True) == entry.build(True)
     for absent in (theirs, f"img_{'b' * 64}", f"img_{'c' * 64}", f"img_{'d' * 64}", mine[0][:-1], "%"):
         assert entries(absent) == []
+
+
+@pytest.mark.parametrize("ascii_only", [False, True])
+def test_a_job_is_found_by_text_with_other_letters_however_its_record_was_written(library: Library, ascii_only: bool) -> None:
+    library.add(library.app_a, created_at=1_700_000_000)
+    with sqlite3.connect(library.jobs) as conn:
+        record = json.loads(conn.execute("SELECT job_json FROM media_jobs").fetchone()[0])
+        record["assets"][0]["asset_id"] = "img_caf\u00e9"
+        conn.execute("UPDATE media_jobs SET job_json=?", (json.dumps(record, ensure_ascii=ascii_only),))
+    assert len(media_jobs.recent(mentioning="img_caf\u00e9", path=library.jobs)) == 1
+    assert media_jobs.recent(mentioning="img_cafe", path=library.jobs) == []
 
 
 def test_server_timing_reports_db_build_and_total(library: Library) -> None:
