@@ -666,6 +666,50 @@ def test_a_picture_in_a_message_and_the_text_message_after_it_are_answered(env, 
     assert "--resume" in runs(env)[1]["argv"]
 
 
+@pytest.mark.parametrize("surface", ["chat", "responses"])
+def test_an_answer_follows_the_schema_that_the_app_sent(env, surface):
+    connect(env)
+    schema = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
+    named = {"name": "reply", "strict": True, "schema": schema}
+    body = {"messages": [{"role": "user", "content": "hi"}], "response_format": {"type": "json_schema", "json_schema": named}} \
+        if surface == "chat" else {"input": "hi", "text": {"format": {"type": "json_schema", **named}}}
+    response = run(dispatch(env, {"model": MODEL, **body}, surface=surface))
+    assert response.status_code == 200
+    reply = body_of(response)
+    text = reply["choices"][0]["message"]["content"] if surface == "chat" else reply["output"][0]["content"][0]["text"]
+    assert json.loads(text) == {"answer": "echo: hi"}  # the JSON alone, without the words that came before it
+    argv = runs(env)[0]["argv"]
+    assert json.loads(argv[argv.index("--json-schema") + 1]) == schema
+
+
+@pytest.mark.parametrize("fmt", [{"type": "grammar"}, {"type": "json_schema"}, {"type": "json_schema", "json_schema": {
+    "schema": {"type": "nonsense"}}}, {"type": "json_schema", "json_schema": {
+    "schema": {"description": "x" * 100_001}}}])
+def test_an_answer_format_that_cannot_be_kept_is_refused(env, fmt):
+    connect(env)
+    response = run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}], "response_format": fmt}))
+    assert response.status_code == 400 and body_of(response)["error"]["param"] == "response_format"
+    assert runs(env) == []
+
+
+def test_a_pdf_goes_to_the_model_and_another_file_is_refused():
+    pdf = "data:application/pdf;base64," + base64.b64encode(b"%PDF-1.4 made up").decode()
+    def turns(data):
+        found = claude_code_runner._chat_payload({"messages": [{"role": "user", "content": [
+            {"type": "text", "text": "read"}, {"type": "file", "file": {"filename": "a.pdf", "file_data": data}}]}]})["turns"]
+        claude_code_runner._check_turns(found, "messages")
+        return found
+    assert claude_code_runner._responses_payload({"input": [{"role": "user", "content": [
+        {"type": "input_text", "text": "read"}, {"type": "input_file", "file_data": pdf}]}]})["turns"] == turns(pdf)
+    block = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": pdf.split(",")[1]}}
+    assert claude_code_runner._transcript_blocks(turns(pdf), resumed=False) == [{"type": "text", "text": "read"}, block]
+    later = claude_code_runner._transcript_blocks([*turns(pdf), ("assistant", "ok"), ("user", "more")], resumed=False)
+    assert block in later and any("[file 1]" in part.get("text", "") for part in later)
+    for data in ("data:text/plain;base64,YQ==", "data:application/pdf;base64,AAAA", None):
+        with pytest.raises(claude_code_runner.RequestError):
+            turns(data)
+
+
 def test_an_older_picture_goes_along_when_a_chat_is_rebuilt_and_a_broken_one_is_a_mark(env):
     connect(env)
     good, broken = _tiny_replay_png(1), "AAAA"

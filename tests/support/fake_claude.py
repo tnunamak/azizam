@@ -129,6 +129,9 @@ def run(argv: list[str], plan: dict) -> int:
                 return json.load(response)["result"]
         catalog = rpc("tools/list", {})["tools"]
     tools = plan.get("tools", ["mcp__caller__" + t["name"] for t in catalog] if config else [])
+    schema = flag(argv, "--json-schema")
+    if schema:  # like the real binary: it answers through a tool of its own, and the result holds the JSON as text
+        tools = [*tools, "StructuredOutput"]
     def init() -> None:
         emit({"type": "system", "subtype": "init", "session_id": session, "cwd": os.getcwd(), "tools": tools,
               "mcp_servers": plan.get("mcp_servers", [{"name": "caller", "status": "connected", "source": "dynamic"}] if config else []), "model": flag(argv, "--model"), "permissionMode": "dontAsk",
@@ -214,6 +217,14 @@ def run(argv: list[str], plan: dict) -> int:
     reply = tool_reply or plan.get("reply") or f"echo: {texts[-1].split(chr(10))[-1]}"
     emit({"type": "stream_event", "parent_tool_use_id": None, "session_id": session,
           "event": {"type": "message_start", "message": {"model": flag(argv, "--model") + "-observed", **call_start(-1)}}})
+    if schema:
+        for event in ({"type": "content_block_start", "index": 1, "content_block": {
+                           "type": "tool_use", "id": "toolu_schema", "name": "StructuredOutput", "input": {}}},
+                      {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{}"}},
+                      {"type": "content_block_stop", "index": 1},
+                      {"type": "message_delta", "delta": {"stop_reason": "tool_use"}}, {"type": "message_stop"}):
+            emit({"type": "stream_event", "parent_tool_use_id": None, "session_id": session, "event": event})
+    answer = json.dumps({"answer": reply}) if schema else reply
     if plan.get("partial", True):
         if plan.get("init_late") == "after_text":  # a binary that breaks the order: text first, init after
             init()
@@ -229,7 +240,7 @@ def run(argv: list[str], plan: dict) -> int:
     read = sum(len(text) for text in history)
     saved = json.dumps([*history, *texts, reply])
     if plan.get("write_after_result"):  # a binary that finishes its session file only after it printed the result
-        result(session, text=reply, use=usage(5, written, read, 7))
+        result(session, text=answer, use=usage(5, written, read, 7))
         time.sleep(plan["write_after_result"])
         (store / f"{session}.jsonl").write_text(saved)
         return 0
@@ -242,9 +253,9 @@ def run(argv: list[str], plan: dict) -> int:
               "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": calls[-1][3], "output_tokens_details": {"thinking_tokens": 1}}}})
         whole = usage(*(sum(c[k] for c in calls) for k in range(4)))
         whole["output_tokens_details"] = {"thinking_tokens": len(calls)}
-        result(session, text=reply, use=whole)
+        result(session, text=answer, use=whole)
         return 0
-    result(session, text=reply, use=usage(5, written, read, 7))
+    result(session, text=answer, use=usage(5, written, read, 7))
     return 0
 
 

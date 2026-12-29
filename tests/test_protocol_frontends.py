@@ -207,9 +207,8 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
                 with self.assertRaisesRegex(anthro.AnthropicTranslationError, r"output_config\.format"):
                     anthro.messages_request_to_canonical({**base, "output_config": {"format": fmt}})
 
-    def test_text_only_plan_model_refuses_the_translated_format(self) -> None:
+    def test_a_plan_model_takes_the_translated_format(self) -> None:
         from gateway.protocols import claude_code_runner
-        from gateway.provider_protocols import RequestError
 
         canonical = anthro.messages_request_to_canonical({
             "model": "m",
@@ -219,8 +218,7 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
         })
         # Plan dispatch drops max_tokens (the kind's dropped_fields) before the runner sees the request.
         checked = {key: value for key, value in canonical.items() if key != "max_tokens"}
-        with self.assertRaisesRegex(RequestError, "Only text answers are supported for this plan model"):
-            claude_code_runner._chat_payload(checked)
+        self.assertEqual(claude_code_runner._chat_payload(checked)["schema"], '{"type":"object"}')
 
     def test_prior_thinking_blocks_are_dropped_from_history(self) -> None:
         out = anthro.messages_request_to_canonical(
