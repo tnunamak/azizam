@@ -385,6 +385,14 @@ def _inject_stale_skip(x: Injections):
     return f"{row['case']} was not skipped in this run; remove the entry"
 
 
+def test_a_case_that_skips_in_only_some_runs_may_also_pass() -> None:
+    case = {"framework": "pytest", "config": "", "project": "", "case": "tests/test_a.py::test_b", "outcome": "passed"}
+    entry = {"framework": "pytest", "case": case["case"], "reason": "x"}
+    assert policy.check_skips([case], {"skip": [entry]}) != []
+    for outcome in ("passed", "skipped"):
+        assert policy.check_skips([{**case, "outcome": outcome}], {"skip": [{**entry, "in_some_runs": True}]}) == []
+
+
 def _inject_skip_allowance_is_per_project(x: Injections):
     case = "web/e2e/activity.spec.ts > plays audio"
     x.tree.append("tests/suites.toml", f'\n[[skip]]\nframework = "playwright"\nconfig = "playwright.config.ts"\n'

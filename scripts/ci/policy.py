@@ -250,7 +250,10 @@ def check_skips(cases: list[dict], suites: dict) -> list[str]:
                     for row in cases if row["outcome"] == outcome}
         for key in sorted(observed - allowed):
             problems.append(f"skips: {name(key)} was {outcome} but is not a [[{table}]] entry in tests/suites.toml")
-        for key in sorted(allowed - observed):
+        # Such a case skips only in one kind of run (the parts on GitHub, or the undivided run), so passing is right too.
+        either = {(entry.get("framework", ""), entry.get("config", ""), entry.get("project", ""), entry.get("case", ""))
+                  for entry in suites.get(table, []) if entry.get("in_some_runs") is True}
+        for key in sorted(allowed - observed - either):
             problems.append(f"skips: [[{table}]] {name(key)} was not {outcome} in this run; remove the entry")
     return problems
 
