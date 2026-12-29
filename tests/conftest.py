@@ -7,7 +7,6 @@ import os
 import random
 import socket
 import tempfile
-import time
 from pathlib import Path
 
 # anyio binds ``asyncio.sleep`` with ``from asyncio import sleep`` when its
@@ -124,32 +123,6 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     items[:] = [item for parents in shuffled(modules.values())
                 for tests in shuffled(parents.values())
                 for item in shuffled(tests)]
-
-
-# Per-worker fixed workload, sampling at most four times across the run.
-# Emit in the existing JUnit case properties rather than adding test cases.
-_CPU_SAMPLES = 0
-_CPU_NEXT_SAMPLE = 0.0
-
-
-def _cpu_calibration_seconds() -> float:
-    start = time.perf_counter()
-    value = 1
-    for _ in range(750_000):
-        value = (value * 1664525 + 1013904223) & 0xffffffff
-    return time.perf_counter() - start
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
-    global _CPU_SAMPLES, _CPU_NEXT_SAMPLE
-    report = yield
-    if (report.when == "teardown" and item.config.getoption("xmlpath", None)
-            and _CPU_SAMPLES < 4 and time.monotonic() >= _CPU_NEXT_SAMPLE):
-        report.user_properties.append(("cpu_calibration_s", _cpu_calibration_seconds()))
-        _CPU_SAMPLES += 1
-        _CPU_NEXT_SAMPLE = time.monotonic() + 120
-    return report
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:

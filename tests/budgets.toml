@@ -152,6 +152,8 @@ unprobed_endpoint = 0
 pytest_case_max_s = 8.0
 pytest_case_fail_factor = 3  # wall time moves with host load: gate 134 tries 1-2 failed on 3 and 5 different cases at 1.05-2.6x their limits
 pytest_total_s = 6000
+# Sum of case times on the usual GitHub machine (4,974 and 5,092 s on 29 Dec 2026; 6,467 s on a slow one).
+pytest_usual_s = 5100
 
 [time.slow]
 "tests/test_admin_secret_sweep.py::test_no_admin_or_me_get_route_returns_a_canary_and_each_record_route_answered" = { max_s = 16, reason = "walks every route of one booted gateway in a single case, so one guard removed from any handler fails it" }

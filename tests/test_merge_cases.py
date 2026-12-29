@@ -11,7 +11,7 @@ MERGE = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "merge_cases.py
 
 JUNIT = """<?xml version="1.0" encoding="utf-8"?>
 <testsuites><testsuite name="pytest">
-  <testcase classname="pkg.sub.test_a.TestThing" name="test_x[1.5]" time="0.5"><properties><property name="cpu_calibration_s" value="0.123"/></properties></testcase>
+  <testcase classname="pkg.sub.test_a.TestThing" name="test_x[1.5]" time="0.5"/>
   <testcase classname="pkg.sub.test_a" name="test_skip" time="0"><skipped type="pytest.skip" message="no"/></testcase>
   <testcase classname="pkg.sub.test_a" name="test_xfail" time="0"><skipped type="pytest.xfail" message=""/></testcase>
   <testcase classname="pkg.sub.test_a" name="test_teardown" time="0.25"/>
@@ -43,8 +43,6 @@ def test_pytest_cases_get_node_ids_and_worst_outcome(tmp_path: Path) -> None:
         # A module skipped at collection (module-level importorskip) is one case named by the module.
         "pkg/sub/test_b.py": "skipped",
     }
-    assert rows["pkg/sub/test_a.py::TestThing::test_x[1.5]"]["cpu_calibration_s"] == 0.123
-    assert "cpu_calibration_s" not in rows["pkg/sub/test_a.py::test_skip"]
     teardown = rows["pkg/sub/test_a.py::test_teardown"]
     assert (teardown["file"], teardown["attempt"], teardown["duration_s"]) == ("pkg/sub/test_a.py", 0, 0.5)
     assert (teardown["seed"], teardown["sha"]) == (7, "abc")
