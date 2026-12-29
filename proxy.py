@@ -512,7 +512,7 @@ from gateway.runtime_auth import (
 )
 from gateway.protocols import anthropic as anthropic_protocol
 from gateway.protocols import ollama as ollama_protocol
-from gateway import capability_ids, config_fold, config_rules, config_runtime, provider_execution, providers
+from gateway import capability_ids, config_fold, config_rules, config_runtime, provider_execution, provider_protocols, providers
 from gateway.provider_admin import create_provider_admin_router, provider_ledger_spending_snapshot
 from gateway.providers import provider_lookup
 
@@ -19552,7 +19552,9 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
             target=scoped, execution_service_id=edge.service_id, runtime_config=runtime_view,
             level_note=_level_note(request))
         if error is not None:
-            raise model_routes.RouteDispatchRefusal("route_transform_refused", error.status_code)
+            # The gateway's own refusal, code and all: a list of backup models reads the code to ask the next one.
+            said = json.loads(error.body)["error"]
+            raise provider_protocols.RequestError(said["code"], said["message"], param=said["param"], status=error.status_code)
         return prepared
 
     async def local(edge, prepared, current, recorder, watcher):

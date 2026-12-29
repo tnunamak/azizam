@@ -92,3 +92,18 @@ async def test_only_streamed_chat_on_a_local_edge_gets_the_ask(harness, monkeypa
     # Only the gateway's ask is flagged, because only that one is hidden from the app.
     assert sent[0]["stream_options"] == {"include_usage": True}
     assert bool(getattr(request.state, "usage_asked_by_gateway", False)) is asked
+
+
+@async_test
+async def test_a_local_model_that_always_thinks_says_so_and_the_next_backup_model_is_asked(harness, monkeypatch, tmp_path) -> None:
+    from gateway import model_fallbacks
+
+    config = LOCAL["eng"]["config"]
+    group, model = config["models"]
+    services = {"eng": {**LOCAL["eng"], "config": {**config, "models": [group, {**model, "reasoning_efforts": ["low", "high"]}]}}}
+    _, response = await _route(harness, monkeypatch, tmp_path, surface="responses", services=services,
+                               body={"model": "lg", "input": "hi", "reasoning": {"effort": "none"}})
+    error = json.loads(response.body)["error"]
+    assert (response.status_code, error["code"], error["message"]) == (
+        400, "unsupported_reasoning_effort", "This model cannot turn reasoning off.")
+    assert model_fallbacks.moves_on(response.status_code, model_fallbacks.error_code(response.body), first=True)

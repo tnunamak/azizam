@@ -19,6 +19,7 @@ from typing import Any, Mapping
 # record offers that kind of work), never of a health check: an engine that is stopped, busy, restarting, paused or turned
 # off is a record, so it is connected.
 NOT_CONNECTED = "engine_not_connected"
+FILE_MISSING = "required_file_missing"
 
 REASONS: dict[str, str] = {
     "backend_unavailable": "The engine behind this model is stopped, failed, unreachable or not set up.",
@@ -43,6 +44,16 @@ OVERRIDE_REASONS: dict[str, str] = {
     "maintenance": "service_maintenance",
     "draining": "service_maintenance",
 }
+
+
+def reason_priority(availability: Mapping[str, Any] | None) -> int:
+    """Which reason a page shows when several rows of one thing are equally out of use: what the owner decided comes
+    first, then a missing file (the thing a person can repair), then an engine that is only down or off."""
+    row = availability or {}
+    evidence = row.get("evidence") or {}
+    if row.get("status") == "unavailable" and (evidence.get("kind") == "maintenance" or "since" in evidence):
+        return 2
+    return 1 if row.get("reason_code") == FILE_MISSING else 0
 
 
 def stamp(error: dict[str, Any]) -> dict[str, Any]:

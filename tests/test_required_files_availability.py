@@ -424,6 +424,38 @@ def test_models_names_the_missing_file_before_an_engine_that_is_down(order):
     assert models_catalog._availability([row for row in rows if row.backend == OTHER], target=None) == down
 
 
+def test_the_owners_words_about_a_pause_go_before_a_missing_file():
+    """One engine is paused by the owner, the other answers but lacks a file: every page gives the owner's words."""
+    from gateway import model_presentation, models_catalog
+    pause = {"operator_hold": {"state": "maintenance", "public": True, "reason": "Paused for the film night",
+                               "since": "2026-12-28T20:00:00+00:00"}}
+    health = {ANSWERING: {"status": "up"}, OTHER: pause}
+    for order, one_row in ((ENGINES, True), (ENGINES[::-1], True), (ENGINES, False)):
+        for shown in catalog_rows(order, {ANSWERING: kept(LACKING)}, health, one_row_per_engine=one_row):
+            assert (shown["available"], shown["message"]) == (False, "Paused for the film night"), (order, one_row)
+            assert "missing" not in shown and shown["reason_code"] == "unavailable_held"
+    two = SimpleNamespace(id="wf", supported_backends=list(ENGINES), manifest={},
+                          contract={"bindings": {engine: {"requires": REQUIRES} for engine in ENGINES}})
+    row = availability.workflow_availability(
+        two, service_records={"services": {engine: {"enabled": True, "config": {}} for engine in ENGINES}},
+        evidence=health, inventories={ANSWERING: kept(LACKING)})
+    assert (row["available"], row["reason"]) == (False, "Paused for the film night") and "missing" not in row
+    # Two workflows of one model or one kind, each on its own engine: the pages choose between their reasons.
+    from gateway import workflows_catalog
+    from gateway.capabilities import Capability
+    held = availability.project_service(OTHER, service_records={OTHER: {"config": {}}}, evidence=health).to_public_dict()
+    lacks = {"available": False, "status": "unavailable", "reason_code": "required_file_missing",
+             "missing": [{"kind": "vae", "name": "vae.safetensors"}]}
+    for pair in ((held, lacks), (lacks, held)):
+        rows = [Capability(intent="image.generate", backend="b", model="m", workflow="wf", availability=item) for item in pair]
+        assert models_catalog._availability(rows, target=None)["message"] == held["message"]
+        assert workflows_catalog._availability(rows)["message"] == held["message"]
+        [home] = model_presentation.group_product_capabilities([
+            {"capability": "image", "status": item["status"], "available": False, "reason_code": item["reason_code"],
+             "use_names": [], "availability": item} for item in pair])
+        assert home["availability"].get("message") == held["message"]
+
+
 def test_both_engines_down_keep_the_health_reason():
     down = {engine: {"status": "down"} for engine in ENGINES}
     for shown in catalog_rows(ENGINES, {ANSWERING: kept(LACKING), OTHER: kept(ALL_THERE)}, down):

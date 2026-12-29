@@ -14,7 +14,6 @@ from gateway import model_presentation as presentation
 
 SHIPPED = {
     "schema_version": 1,
-    "home_inventory_capabilities": ["image", "video"],
     "provider_suffixes": [" (provider)", " (Provider)"],
     "engine_prefixes": ["Local", "Remote"],
     "engine_tails": ["server", "provider", "engine"],
@@ -61,10 +60,6 @@ def image_row(description=None, **metadata):
         Capability(intent="image.generate", backend="test", model="demo"),
         {"description": description, **metadata},
     )
-
-
-def test_home_reads_file_lists_only_for_kinds_that_exist():
-    assert presentation.HOME_INVENTORY_CAPABILITIES <= presentation.CAPABILITY_LABELS.keys()
 
 
 def test_acronym_fixes_are_exact_and_only_hardware_gets_parentheses():

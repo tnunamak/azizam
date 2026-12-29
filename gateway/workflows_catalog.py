@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, Response
 
 from gateway import asset_types, video_grid, video_subject
 from gateway.availability import FILE_MISSING
-from gateway.availability_reasons import NOT_CONNECTED
+from gateway.availability_reasons import NOT_CONNECTED, reason_priority
 from gateway.capabilities import Capability, summarize_capability
 from gateway.discovery import WorkflowRecord, summarize_workflow
 from gateway.manifests import choice_key
@@ -936,7 +936,7 @@ def _availability(capabilities: list[Capability]) -> dict[str, Any]:
         rank = {"ready": 6, "idle": 5, "starting": 4, "busy": 3, "degraded": 2, "unknown": 1, "unavailable": 0}
         selected = max(projected, key=lambda cap: (
             rank.get(str(cap.availability.get("status")), 0),
-            cap.availability.get("reason_code") == FILE_MISSING,
+            reason_priority(cap.availability),
         ))
         result = dict(selected.availability)
         status = str(result.get("status") or "unknown")
