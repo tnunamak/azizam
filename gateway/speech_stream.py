@@ -117,9 +117,13 @@ def sse_event(event: Mapping[str, Any]) -> bytes:
 
 async def pcm_to_sse(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
     """Frame raw audio chunks as OpenAI ``speech.audio.delta`` / ``.done`` events."""
-    async for chunk in chunks:
-        if chunk:
-            yield sse_event({"type": "speech.audio.delta", "audio": base64.b64encode(chunk).decode()})
+    try:
+        async for chunk in chunks:
+            if chunk:
+                yield sse_event({"type": "speech.audio.delta", "audio": base64.b64encode(chunk).decode()})
+    finally:
+        if close := getattr(chunks, "aclose", None):
+            await close()
     yield sse_event({"type": "speech.audio.done"})
 
 
@@ -190,12 +194,10 @@ async def transcode_pcm_stream(
             if not data:
                 break
             yield data
-        await feeder
         finished = True
     finally:
-        feeder.cancel()
         try:
-            if finished and process.returncode is None:
+            if finished:
                 # Output ended normally: ffmpeg is exiting on its own; give it a moment instead of killing it.
                 try:
                     await asyncio.wait_for(asyncio.shield(process.wait()), 5)
@@ -203,6 +205,7 @@ async def transcode_pcm_stream(
                     pass
         finally:
             # Also when the grace wait above is cancelled: the child is killed and its pipes closed.
+            feeder.cancel()
             if process.returncode is None:
                 try:
                     process.kill()
@@ -212,6 +215,13 @@ async def transcode_pcm_stream(
                 await asyncio.shield(process.wait())
             finally:
                 process.close()
+                # An encoder can exit while the source is blocked waiting for more audio.
+                # Join its cancellation before the caller releases the engine connection.
+                await asyncio.shield(asyncio.gather(feeder, return_exceptions=True))
+                if close := getattr(chunks, "aclose", None):
+                    await close()
+    if not feeder.cancelled():
+        feeder.result()
     if process.returncode != 0:
         raise RuntimeError(f"ffmpeg exited with status {process.returncode}")
 

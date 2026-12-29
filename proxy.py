@@ -5444,8 +5444,11 @@ async def _stream_tts_upstream(
                     )
                 if stream_format == "sse":
                     source = speech_stream.pcm_to_sse(source)
-                async for chunk in source:
-                    yield chunk
+                try:
+                    async for chunk in source:
+                        yield chunk
+                finally:
+                    await source.aclose()
             finally:
                 await upstream.aclose()
 
