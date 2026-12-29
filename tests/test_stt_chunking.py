@@ -1137,8 +1137,8 @@ class RequestWorkspaceIsolationTests(unittest.IsolatedAsyncioTestCase):
 
             async def decode_for_planning(source: Path, destination: Path, **options: object) -> None:
                 write_pcm(Path(destination), 75, sample_rate=options.get("sample_rate", 16000))
-                if destination.name == "extraction-source.pcm":
-                    private_audio[destination] = source.read_bytes()
+                # The planning PCM can become the extraction source by rename.
+                private_audio[destination.parent / "extraction-source.pcm"] = source.read_bytes()
 
             with (
                 patch.object(proxy, "_stt_execution_snapshot", return_value=config),
