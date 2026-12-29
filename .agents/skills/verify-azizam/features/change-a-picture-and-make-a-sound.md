@@ -9,7 +9,7 @@ A program sends a picture with words, a mask or nothing, and gets a changed pict
 - A phone photo whose orientation mark says to turn it reaches the engine standing upright, or with its mark kept for the engine to turn it — never lying on its side with the mark lost.
 - A file that is no picture, a file that is too large and an impossible size are refused with the name of the wrong field, and nothing reaches the engine.
 - A sound effect asked for with no model name comes back as a sound effect, never a song: the engine is given the sound-effect workflow itself, with the words, the length and the seed that were asked for, and the file is the exact sound the engine made.
-- Activity names the model, engine and app, and no invented cost. Library has every result, under the request that made it, and gives the same file again. The sound is also looked for in Usage, the receipt's address and the app's request list, and every place names the same request, model and app.
+- Activity names the model, engine and app, and no invented cost. Library has every result, under the request that made it, and gives the same file again. Usage, the receipt and the app's request detail all name the model the gateway chose for the sound.
 
 ## How to get to it (user POV)
 

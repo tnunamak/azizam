@@ -230,6 +230,23 @@ def test_an_engine_fault_names_its_cause_stage_and_whether_it_can_be_sent_again(
     _engine_fault(rig, capsys, fault, 3)
 
 
+@pytest.mark.parametrize("status,code,words,cause", [
+    (400, "unknown", "No speech detected.", "no_speech"),
+    (422, "no_speech", "Recording refused.", "no_speech"),
+    (400, "unknown", "Silence detection is unavailable.", "engine_refused"),
+    (503, "no_speech", "No speech detected.", "engine_refused"),
+])
+def test_a_refused_recording_names_only_the_recognized_cause(rig, status, code, words, cause):
+    response, receipt = call(rig, replying(lambda request: httpx.Response(
+        status, json={"error": {"message": f"{words} {SECRET}", "code": code}})), seconds=0.2)
+    error = body_error(response)
+    assert response.status_code == status
+    assert error["cause"] == receipt.metadata["stt"]["failure"]["cause"] == cause
+    if cause == "no_speech":
+        assert error["message"] == "The speech engine could not detect speech in the audio."
+    assert SECRET not in response.text + json.dumps(receipt.metadata["stt"])
+
+
 def test_an_engine_redirect_keeps_its_status_and_names_its_cause_whatever_its_body_is(rig, capsys):
     """A redirect is not followed or passed on: the caller gets the cause in an error object, never the engine's words."""
     response, receipt = call(rig, replying(lambda request: httpx.Response(

@@ -20,12 +20,7 @@
     - heading "Your gateway" [level=2]
     - link "Status":
       - /url: /status/
-    - list:
-      - listitem:
-        - link "Transcription is degraded. Open Engines":
-          - /url: /engines/
-          - text: Transcription is degraded
-    - paragraph: 6 of 7 working
+    - paragraph: 7 of 7 working
   - region "Not finished":
     - list:
       - listitem:
@@ -92,14 +87,9 @@
 bar "Making your picture progress" says 40, filled 40%
 cut: "Waiting its turn. You are next."
 not on a phone: - link "Status":
-not on a phone: - link "Transcription is degraded. Open Engines":
-not on a phone: - /url: /engines/
-not on a phone: - text: Transcription is degraded
-not on a phone: - paragraph: 6 of 7 working
+not on a phone: - paragraph: 7 of 7 working
 not on a phone: - button "Play The harbour is quiet tonight."
-not on a phone: - list:
-not on a phone: - listitem:
-only on a phone: - link "Transcription is degraded Open Status":
+only on a phone: - link "Everything is working Open Status":
 on a phone: bar "Making your picture progress" says 40, filled 40%
 ## / > Fixture Public
 - menu "Fixture Public":
@@ -193,7 +183,7 @@ not on a phone: - button "Pause The harbour is quiet tonight."
   - heading "Status" [level=1]
   - button "Refresh"
   - button "Status actions"
-  - status: Transcription degraded
+  - status: Everything works
   - text: Checked
   - time: <ago>
   - region "Capabilities":
@@ -213,8 +203,7 @@ not on a phone: - button "Pause The harbour is quiet tonight."
         - text: Ready
       - listitem:
         - paragraph: Transcription
-        - paragraph: 1 request failed in the last hour.
-        - text: Degraded
+        - text: Ready
       - listitem:
         - paragraph: Music
         - text: Ready
@@ -1934,10 +1923,10 @@ on a phone: broken word: "<id>" in "Request ID: <req id>"
     - time: <ago>
   - heading "Outcome" [level=3]
   - paragraph: Failed
-  - paragraph: The speech engine answered with an error.
+  - paragraph: The speech engine could not detect speech in the audio.
   - paragraph: The recording is in the person’s History until <date>, unless they delete it. They can run it again there.
   - paragraph: For the owner
-  - paragraph: The speech engine answered with an error. The detail has its status code when it sent one.
+  - paragraph: The speech engine refused the audio because it detected no speech.
   - paragraph: It failed after the audio was sent, while waiting for or reading the speech engine's answer.
   - paragraph: "status: 400"
   - group:
