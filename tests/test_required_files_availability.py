@@ -334,6 +334,89 @@ def test_the_lists_of_a_person_say_what_is_missing_and_never_offer_it_as_ready()
         assert bool(availability._with_missing_files(projection, record(REQUIRES), services, lacking).missing) is judged
 
 
+# ---------------------------------------------- the catalog's projection, for a workflow that can run on two engines
+
+
+ENGINES = ("invented-engine-one", "invented-engine-two")
+ANSWERING, OTHER = ENGINES
+LACKING = node_list(classes=("KSampler",), unet_name=["model-q8.gguf"])   # NodeA and the vae are missing
+
+
+def catalog_rows(order, inventories, health, *, off=(), one_row_per_engine=False):
+    """The capability on the answering engine, through the real projection and the catalog formatter: the raw
+    availability and the catalog's row. ``order`` is the order of the workflow's bindings; ``off`` engines are turned off
+    in the registry."""
+    from gateway import workflows_catalog
+    from gateway.capabilities import Capability
+    two = SimpleNamespace(id="wf", supported_backends=list(order), manifest={},
+                          contract={"bindings": {backend: {"requires": REQUIRES} for backend in order}})
+    services = {"services": {engine: {"enabled": engine not in off, "config": {}} for engine in ENGINES}}
+    capabilities = [Capability(intent="image.generate", backend=engine, model="m", workflow="wf")
+                    for engine in (order if one_row_per_engine else (ANSWERING,))]
+    rows = availability.project_capabilities(capabilities, service_records=services, evidence=health,
+                                             workflow_records=[two], inventories=inventories)
+    row = next(row for row in rows if row.backend == ANSWERING)
+    return row.availability, workflows_catalog._availability(rows)
+
+
+@pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])
+@pytest.mark.parametrize("other_list", ["complete", "absent"])
+@pytest.mark.parametrize("how", ["down", "off"])
+@pytest.mark.parametrize("one_row_per_engine", [False, True])
+def test_the_catalog_names_what_the_only_answering_engine_lacks(order, other_list, how, one_row_per_engine):
+    inventories = {ANSWERING: kept(LACKING), **({OTHER: kept(ALL_THERE)} if other_list == "complete" else {})}
+    health = {ANSWERING: {"status": "up"}, **({OTHER: {"status": "down"}} if how == "down" else {})}
+    for shown in catalog_rows(order, inventories, health, off=(OTHER,) if how == "off" else (),
+                              one_row_per_engine=one_row_per_engine):
+        assert (shown["available"], shown["status"], shown["reason_code"]) == (False, "unavailable", "required_file_missing")
+        assert [item["name"] for item in shown["missing"]] == ["NodeA", "vae:vae.safetensors"]
+
+
+@pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])
+def test_the_catalog_keeps_a_ready_alternative_with_the_files_or_with_no_list_read(order):
+    up = {engine: {"status": "up"} for engine in ENGINES}
+    for inventories in ({ANSWERING: kept(LACKING), OTHER: kept(ALL_THERE)}, {ANSWERING: kept(LACKING)}):
+        for shown in catalog_rows(order, inventories, up):
+            assert shown["available"] is True and "missing" not in shown
+
+
+@pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])
+def test_an_alternative_that_starts_on_demand_keeps_its_treatment(order, monkeypatch):
+    real = availability.project_service
+
+    def idle_other(service_id, **kwargs):
+        if service_id == OTHER:
+            return availability.AvailabilityProjection(OTHER, True, True, None, "idle", "", True, {}, idle_startable=True)
+        return real(service_id, **kwargs)
+
+    monkeypatch.setattr(availability, "project_service", idle_other)
+    for shown in catalog_rows(order, {ANSWERING: kept(LACKING)}, {ANSWERING: {"status": "up"}}):
+        assert shown["available"] is True and "missing" not in shown
+
+
+@pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])
+def test_a_name_that_only_a_down_engine_lacks_is_not_given_as_the_reason(order):
+    """Both lists lack something; only the answering engine's list is the reason, in either order."""
+    other_lacks = node_list(unet_name=["model-q8.gguf"], vae_name=["other.safetensors"])   # only the vae
+    answering_lacks = node_list(classes=("KSampler",), unet_name=["model-q8.gguf"], vae_name=["vae.safetensors"])
+    inventories = {ANSWERING: kept(answering_lacks), OTHER: kept(other_lacks)}
+    for shown in catalog_rows(order, inventories, {ANSWERING: {"status": "up"}, OTHER: {"status": "down"}}):
+        assert shown["missing"] == [{"kind": "custom_node", "name": "NodeA"}]
+    # Both answering: one real list, the first binding's, as before.
+    up = {engine: {"status": "up"} for engine in ENGINES}
+    first = (answering_lacks if order[0] == ANSWERING else other_lacks)
+    expected = availability.required_files_missing(REQUIRES, kept(first))
+    for shown in catalog_rows(order, inventories, up):
+        assert shown["missing"] == expected
+
+
+def test_both_engines_down_keep_the_health_reason():
+    down = {engine: {"status": "down"} for engine in ENGINES}
+    for shown in catalog_rows(ENGINES, {ANSWERING: kept(LACKING), OTHER: kept(ALL_THERE)}, down):
+        assert shown["available"] is False and "missing" not in shown
+        assert shown.get("reason_code") != "required_file_missing"
+
+
 # -------------------------------------------------------- the real projection functions, with the cache seam only
 
 
