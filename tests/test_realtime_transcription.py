@@ -62,6 +62,50 @@ class FixtureTests(unittest.TestCase):
 
 
 class ManualCommitSequences(EngineCase):
+    async def test_a_broken_request_fails_once_and_the_next_item_can_finish(self) -> None:
+        from unittest.mock import AsyncMock
+        for operation in ("send", "finish", "events"):
+            with self.subTest(operation):
+                rig = await self.rig(final_wait_s=0.3)
+                await rig.send(UPDATE_MANUAL)
+                open_turn = rig.deps.open_turn
+
+                async def broken(plan):
+                    opened = await open_turn(plan)
+                    if len(rig.turns) == 1:
+                        if operation == "events":
+                            def events():
+                                raise ConnectionResetError()
+                            opened.turn.events = events
+                        else:
+                            setattr(opened.turn, operation, AsyncMock(side_effect=ConnectionResetError()))
+                    return opened
+
+                from dataclasses import replace
+                rig.session._deps = replace(rig.deps, open_turn=broken)
+                for _ in range(2):
+                    await rig.append(300, speech=True)
+                    await rig.send({"type": "input_audio_buffer.commit"})
+                    await rig.settle_all(timeout=1)
+                self.assertEqual(rig.terminal_ids(), rig.committed_ids())
+                self.assertEqual([record.status for record in rig.turn_records], ["failed", "succeeded"])
+                self.assertTrue(rig.turns[0]._closed)
+
+    async def test_a_rotated_request_times_out_before_commit_and_later_deltas_arrive(self) -> None:
+        self.engine.mode = "hang"
+        rig = await self.rig(idle_rotate_s=0.05, final_wait_s=0.15)
+        await rig.send(UPDATE_MANUAL)
+        await rig.append(400, speech=True)
+        await rig.wait_for(lambda: self.engine.requests and self.engine.requests[0].client_closed, timeout=1)
+        count = len(rig.of(DELTA))
+        self.engine.mode = "settled"
+        await rig.append(400, speech=True)
+        await rig.send({"type": "input_audio_buffer.commit"})
+        await rig.settle_all(timeout=1)
+        self.assertGreater(len(rig.of(DELTA)), count)
+        self.assertEqual([event["error"]["code"] for event in rig.of(FAILED)], ["engine_timeout"])
+        self.assertEqual(rig.terminal_ids(), rig.committed_ids())
+
     async def test_pieces_of_a_language_without_spaces_join_without_spaces(self) -> None:
         rig = await self.rig()
         item = rt.Item(id="item_pieces", model="stream-model", plan=rt.TurnPlan("item_pieces", "stream-model", None, None),

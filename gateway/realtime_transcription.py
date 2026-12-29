@@ -94,6 +94,7 @@ class OpenedTurn:
     shape: str = ""
     resolved_model: str = ""
     max_request_seconds: float | None = None   # the record's cap on audio in one request; None = the session default
+    answered: asyncio.Event = field(default_factory=asyncio.Event, compare=False)
 
 
 class Vad(Protocol):
@@ -608,7 +609,7 @@ class TranscriptionSession:
             item.first_audio_at = now
         item.last_audio_at = now
         item.audio16_bytes += len(pcm16)
-        if item.open_failure is not None or item.failure is not None:
+        if item.open_failure is not None:
             return
         if item.live is None:
             await self._open_engine_request(item)
@@ -625,7 +626,12 @@ class TranscriptionSession:
         out = item.resampler.process(pcm16) if item.resampler is not None else pcm16
         item.request_audio16 += len(pcm16)
         item.audio_bytes_out += len(out)
-        await item.live.turn.send(out)
+        opened = item.live
+        try:
+            await opened.turn.send(out)
+        except Exception as error:  # an adapter failure belongs to this request, not to the socket
+            await self._request_failed(item, opened, error)
+            return
         if not item.vad:
             self._arm_idle(item)
 
@@ -646,14 +652,33 @@ class TranscriptionSession:
         item.idle = None
         if item.state == "collecting" and item.live is not None:
             old, item.live = item.live, None
-            self._spawn(old.turn.finish())
+            self._spawn(self._finish_rotated(item, old))
 
     async def _rotate(self, item: Item) -> None:
         old = item.live
         item.live = None
         if old is not None:
-            await old.turn.finish()
+            self._spawn(self._finish_rotated(item, old))
         await self._open_engine_request(item)
+
+    async def _request_failed(self, item: Item, opened: OpenedTurn, error: Exception) -> None:
+        if item.live is opened:
+            item.live = None
+        if item.failure is None:
+            item.failure = (Failure("engine_timeout", "The transcription engine did not answer in time.")
+                            if isinstance(error, TimeoutError) else
+                            Failure("engine_connection_lost", "The transcription engine dropped the connection."))
+        with contextlib.suppress(Exception):
+            await opened.turn.abort()
+
+    async def _finish_rotated(self, item: Item, opened: OpenedTurn) -> None:
+        """Bound the previous request even when the client keeps dictating for hours."""
+        try:
+            async with asyncio.timeout(self._deps.final_wait_s):
+                await opened.turn.finish()
+                await opened.answered.wait()
+        except Exception as error:
+            await self._request_failed(item, opened, error)
 
     # -- VAD mode ---------------------------------------------------------------------------------------------------
 
@@ -776,13 +801,17 @@ class TranscriptionSession:
         await self._send(*([before] if before else []), committed)
         self._last_committed = item.id
         item.committed_at = self._deps.clock()
-        if item.live is not None:
-            await item.live.turn.finish()
-            item.live = None
-        item.turns.put_nowait(None)
-        item.committed.set()
         item.deadline = asyncio.get_running_loop().call_later(self._deps.final_wait_s, self._final_overdue, item)
-        self._apply_pending_rate()
+        opened, item.live = item.live, None
+        try:
+            if opened is not None:
+                await asyncio.wait_for(opened.turn.finish(), self._deps.final_wait_s)
+        except Exception as error:
+            await self._request_failed(item, opened, error)
+        finally:
+            item.turns.put_nowait(None)
+            item.committed.set()
+            self._apply_pending_rate()
 
     async def _commit_silence(self) -> None:
         """Row 12: audio the VAD saw as silence is committed with an empty transcript and no engine call."""
@@ -832,9 +861,9 @@ class TranscriptionSession:
 
     def _final_overdue(self, item: Item) -> None:
         """The engine's final did not come within the budget: the item fails and its request is cut."""
-        if item.state != "committed" or item.failure is not None:
+        if item.state != "committed":
             return
-        item.failure = Failure("engine_timeout", "The transcription engine did not answer in time.")
+        item.failure = item.failure or Failure("engine_timeout", "The transcription engine did not answer in time.")
         if item.task is not None:
             item.task.cancel()
         item.task = self._spawn(self._settle_failed(item))   # the end of the session waits for the item's task
@@ -852,9 +881,12 @@ class TranscriptionSession:
                 opened = await item.turns.get()
                 if opened is None:
                     break
-                await self._consume(item, opened)
-                if item.failure is not None:
-                    break
+                try:
+                    await self._consume(item, opened)
+                except Exception as error:
+                    await self._request_failed(item, opened, error)
+                finally:
+                    opened.answered.set()
             if item.state == "abandoned":
                 return
             await item.committed.wait()
@@ -875,7 +907,7 @@ class TranscriptionSession:
                 item.finals.append(event.text)
                 got_final = True
             elif isinstance(event, Failure):
-                item.failure = event
+                item.failure = item.failure or event
                 return
             elif isinstance(event, Partial):
                 pass  # revisable text needs the stabilizer (design 5, a later slice); the final carries the text
