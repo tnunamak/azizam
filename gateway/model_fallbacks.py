@@ -143,11 +143,14 @@ def error_code(raw: bytes) -> str | None:
     try:
         error = json.loads(raw).get("error")
         code = error.get("code") or error.get("type")
-        if code in _CANNOT_CODES and error.get("param") == "reasoning":
-            return "invalid_reasoning"  # the field itself has the wrong shape: no other model reads it better
+        param = error.get("param")
     except (ValueError, AttributeError):
         return None
-    return code if isinstance(code, str) and _REASON.fullmatch(code) else None
+    if not isinstance(code, str) or not _REASON.fullmatch(code):
+        return None
+    if code in _CANNOT_CODES and param == "reasoning":
+        return "invalid_reasoning"  # the field itself has the wrong shape: no other model reads it better
+    return code
 
 
 def moves_on(status: int, code: str | None, *, first: bool) -> bool:
