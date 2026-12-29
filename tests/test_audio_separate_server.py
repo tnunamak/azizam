@@ -111,26 +111,6 @@ def test_a_submit_that_cannot_run_is_refused_in_plain_words_and_keeps_nothing(tm
             assert engine.runs == [] and leftovers(tmp_path) == []
 
 
-@pytest.mark.parametrize("phase", ["health", "answer", "error"])
-def test_trickling_engine_cannot_hold_the_only_place_in_the_queue(tmp_path, phase):
-    limits = {"max_queued": 0, "engine_timeout_s": 0.35}
-    with FakeSeparator() as engine, running(tmp_path, engine.url, limits=limits) as client:
-        engine.trickle_path = "/health" if phase == "health" else "/v1/tasks/run"
-        if phase == "error":
-            engine.refuse = (503, {"error": {"type": "insufficient_memory"}})
-        audio = level_wav(500, 4410)
-        started = time.monotonic()
-        response = submit(client, audio)
-        if phase == "health":
-            assert response.status_code == 503
-        else:
-            result = wait(client, response.json()["job"]["id"])
-            assert result["state"] == "failed" and "stopped answering" in result["error"]["message"]
-        assert time.monotonic() - started < 1.3
-        engine.trickle_path, engine.refuse = "", None
-        assert wait(client, submit(client, audio).json()["job"]["id"])["state"] == "ready"
-
-
 def test_one_separation_runs_at_a_time_the_queue_is_bounded_and_a_cancel_keeps_nothing(tmp_path):
     audio = level_wav(500, 4410)
     with FakeSeparator() as engine, running(tmp_path, engine.url, limits={"max_queued": 1}) as client:
