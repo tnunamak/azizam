@@ -172,6 +172,8 @@ def _reasoning_effort_for_thinking(
 
 # 1,600 tokens at the four chars per token below.
 _IMAGE_CHARS = 1600 * 4
+# A PDF page costs about what an image does. Its pages are not counted here: this much base64 stands for one.
+_PDF_PAGE_CHARS = 70_000
 
 
 def estimate_count_tokens(body: dict[str, Any]) -> dict[str, Any]:
@@ -191,8 +193,10 @@ def estimate_count_tokens(body: dict[str, Any]) -> dict[str, Any]:
             # An image costs what Anthropic bills for it (width*height/750, at most about 1,600 tokens once the
             # API resizes it), not the length of its base64 data.
             images = [p for p in content if isinstance(p, dict) and p.get("type") == "image_url"]
-            rest = [p for p in content if not (isinstance(p, dict) and p.get("type") == "image_url")]
+            files = [p for p in content if isinstance(p, dict) and p.get("type") == "file"]
+            rest = [p for p in content if not (isinstance(p, dict) and p.get("type") in ("image_url", "file"))]
             total_chars += _IMAGE_CHARS * len(images)
+            total_chars += sum(_IMAGE_CHARS * max(1, len(p["file"]["file_data"]) // _PDF_PAGE_CHARS) for p in files)
             total_chars += len(json.dumps(rest, separators=(",", ":"), sort_keys=True))
         else:
             total_chars += len(
@@ -940,7 +944,8 @@ def _translate_message(msg: Any, *, index: int) -> list[dict[str, Any]]:
             frontend_loss.approximated("messages[].content", f"{btype} blocks are not sent to the model")
             continue
         if btype == "document":
-            for part in _document_parts(block, f"messages[{index}].content[{block_index}]", images=role == "user"):
+            for part in _document_parts(block, f"messages[{index}].content[{block_index}]", images=role == "user",
+                                        files=role == "user"):
                 if part["type"] == "text":
                     text_parts.append(part["text"])
                 content_parts.append(part)
@@ -995,7 +1000,7 @@ def _translate_message(msg: Any, *, index: int) -> list[dict[str, Any]]:
         # OpenAI tool messages above; no empty user message after them.
         pass
     elif role == "user" and any(
-        part.get("type") == "image_url" for part in content_parts
+        part.get("type") in ("image_url", "file") for part in content_parts
     ):
         out.append({"role": role, "content": content_parts})
     elif joined_text or role == "user":
@@ -1149,11 +1154,11 @@ def _search_result_text(block: dict[str, Any], where: str) -> str:
     return "\n".join([block["title"], block["source"], *texts])
 
 
-def _document_parts(block: dict[str, Any], where: str, *, images: bool) -> list[dict[str, Any]]:
+def _document_parts(block: dict[str, Any], where: str, *, images: bool, files: bool = False) -> list[dict[str, Any]]:
     """A text- or content-source document as Chat parts: its text, and its images where images are allowed.
 
-    A title comes first as "Title: <title>". A PDF (base64), url or file source names bytes Azizam does not read,
-    so it stays refused with the block's path.
+    A title comes first as "Title: <title>". Where files are allowed, a PDF (base64) is the file part a Chat caller
+    sends; a model that cannot read files refuses it later, by name. A url or file source stays refused with its path.
     """
     source = block.get("source")
     kind = source.get("type") if isinstance(source, dict) else None
@@ -1161,6 +1166,12 @@ def _document_parts(block: dict[str, Any], where: str, *, images: bool) -> list[
     if title is not None and not isinstance(title, str):
         raise AnthropicTranslationError(f"{where}.title must be a string")
     heading = f"Title: {title}" if title else ""
+    if files and kind == "base64" and source.get("media_type") == "application/pdf":
+        data = source.get("data")
+        if not isinstance(data, str) or not data:
+            raise AnthropicTranslationError(f"{where}.source.data is required")
+        pdf = {"filename": title or "document.pdf", "file_data": f"data:application/pdf;base64,{data}"}
+        return [*([{"type": "text", "text": heading}] if heading else []), {"type": "file", "file": pdf}]
     if kind == "text":
         data = source.get("data")
         if not isinstance(data, str):

@@ -9296,6 +9296,18 @@ def build_signed_image_url(request: Request, image_id: str, metadata_mode: str |
 
 
 
+def _local_file_refusal(body: Mapping[str, Any]) -> Response | None:
+    """A local engine leaves out a file part without a word and answers as if it was never sent: refuse it here."""
+    messages = body.get("messages")
+    for message in messages if isinstance(messages, list) else ():
+        content = message.get("content") if isinstance(message, Mapping) else None
+        if isinstance(content, list) and any(isinstance(p, Mapping) and p.get("type") in ("file", "input_file") for p in content):
+            return openai_error_response(
+                "This model cannot read files. Send the text of the file, or pick a model whose entry in the model list "
+                "takes files.", status_code=400, param="messages", code="files_not_accepted")
+    return None
+
+
 def has_vision_content(messages) -> bool:
     """Return True iff any chat message carries an image content block.
 
@@ -38468,7 +38480,7 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
         request_path in {"/v1/chat/completions", "/v1/completions"}
         and _is_use_loaded_model_alias(parsed_body.get("model"))
     ):
-        return await _forward_current_loaded_openai_request(
+        return _local_file_refusal(parsed_body) or await _forward_current_loaded_openai_request(
             request,
             request_path=request_path,
             auth_context=auth_context,
@@ -38494,6 +38506,9 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
             "/v1/completions",
         }:
             if _configured_litellm_local_model_target(str(parsed_body.get("model") or "")) is not None:
+                refusal = _local_file_refusal(parsed_body)
+                if refusal is not None:
+                    return refusal
                 parsed_body = _with_usage_ask(request, request_path, parsed_body)
             activation_error, litellm_body = await _prepare_litellm_local_llm_request(
                 auth_context,

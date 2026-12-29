@@ -578,7 +578,7 @@ def _result_replay_fragments(text: str) -> list[str | tuple[str, dict[str, Any] 
     is_list = isinstance(content, list)
     parts = content if is_list else [content]
     fragments: list[str | tuple[str, dict[str, Any] | None]] = ["[" + json.dumps(call_id, sort_keys=True) + ", " + ("[" if is_list else "")]
-    pictures = 0
+    pictures = files = 0
     for i, part in enumerate(parts):
         if i:
             fragments.append(", ")
@@ -594,11 +594,14 @@ def _result_replay_fragments(text: str) -> list[str | tuple[str, dict[str, Any] 
             # A very long data URL is already too large to replay; do not decode it.
             block = _replay_picture(image_part) if len(url) <= _MAX_ONE_REPLAY_IMAGE_BYTES + 128 else None
             fragments.append((f"picture {pictures}", block))
+        elif isinstance(part, dict) and part.get("type") in _FILE_PARTS:
+            files += 1
+            fragments.append(json.dumps(mcp_park.FILE_MARK))
         else:
             fragments.append(json.dumps(part, sort_keys=True))
     fragments.append("]]" if is_list else "]")
     # Plain addresses, non-image data, and even formatting stay byte-for-byte as before.
-    return fragments if pictures else [text]
+    return fragments if pictures or files else [text]
 
 
 def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:

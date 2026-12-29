@@ -845,7 +845,7 @@ records:
         auth: "x-api-key or Authorization bearer accepted by SDK/client; store the opk token outside prompts and config checked into git"
         notes:
           - OpenAI-style /v1/messages remains a legacy convenience alias; prefer /anthropic/v1/messages.
-          - Image, document, thinking, prompt-cache, and beta-header semantics are not represented.
+          - Image and text blocks, and a PDF in a user message, are translated; thinking, prompt-cache and beta-header semantics are not represented.
       streaming:
         messages: true
       endpoints:
@@ -855,7 +855,7 @@ records:
         - /v1/messages
         - /v1/messages/count_tokens
       limits:
-        - image blocks are translated to gateway multimodal chat; document/thinking blocks are rejected
+        - image blocks are translated to gateway multimodal chat; a PDF in a user message goes to models that take files; thinking blocks are left out
         - /v1/models remains OpenAI-shaped; use /anthropic/v1/models for Anthropic ModelInfoList
         - count_tokens is a best-effort gateway estimator
   - id: ollama

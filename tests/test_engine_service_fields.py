@@ -257,3 +257,14 @@ class TestContextWindowProbe:
     def test_an_endpoint_that_is_not_a_path_is_ignored(self, service_id, fake_upstreams):
         fake = fake_upstreams.asgi(load_scenario("openai-compatible/no-calls"), host="ctx3.fk.test")
         assert self._read(fake, service_id, context_window_probe={"endpoint": "http://x/y"})[:2] == (None, None)
+
+
+@pytest.mark.parametrize("kind", ["file", "input_file"])
+def test_a_local_model_refuses_a_file_that_its_engine_would_leave_out(kind):
+    def refusal(content):
+        return proxy._local_file_refusal({"messages": [{"role": "user", "content": content}]})
+
+    answer = refusal([{"type": "text", "text": "read"}, {"type": kind, "file": {"file_data": "data:application/pdf;base64,JVBE"}}])
+    assert answer.status_code == 400 and json.loads(answer.body)["error"]["code"] == "files_not_accepted"
+    assert refusal("read") is None and refusal([{"type": "text", "text": "read"}, "odd"]) is None
+    assert proxy._local_file_refusal({"messages": None}) is None
