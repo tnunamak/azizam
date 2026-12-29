@@ -26,8 +26,10 @@ def test_bad_audio_format_refused_when_loading_protocol(field, bad):
         description.parse_description(doc, source="test.yml")
 
 
-@pytest.mark.parametrize("custom,normalize", [(False, True), (True, True), (False, False), (True, False)])
-def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, tmp_path, monkeypatch, custom, normalize):
+@pytest.mark.parametrize("custom,normalize,shared", [
+    (False, True, True), (True, True, True), (False, False, True), (True, False, True), (True, False, False),
+])
+def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, tmp_path, monkeypatch, custom, normalize, shared):
     doc = document()
     doc.update(id="dictation", executor="adapter:dictation")
     rate, channels = (24000, 2) if custom else (16000, 1)
@@ -48,7 +50,8 @@ def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, t
     async def go():
         upload = _Upload(source)
         call, _ = _stt_run(tmp_path, [("file", upload)], enabled=True, threshold_seconds=3,
-                           target_seconds=2, search_seconds=0, max_segment_seconds=2)
+                           target_seconds=2, search_seconds=0, max_segment_seconds=2,
+                           max_decoded_bytes=2_000_000 if shared else 250_000)
         call.wav16k_input = normalize
         call.fields = [("response_format", "verbose_json")]
         call.multipart_fields = dict(call.fields)
@@ -67,6 +70,42 @@ def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, t
         with wave.open(io.BytesIO(request.content[request.content.index(b"RIFF"):])) as wav:
             assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (rate, channels, 2)
             assert wav.getnframes() == seconds * rate
+
+
+@pytest.mark.parametrize("extra_frame", [False, True])
+def test_whole_stereo_wav_obeys_the_duration_limit_to_one_frame(fake_upstreams, tmp_path, extra_frame):
+    from gateway import stt_chunking as stt
+    from gateway.engine_protocol.chunked_stt import ChunkedSttAdapter
+
+    doc = document()
+    doc["normalized_wav"] = {"sample_rate": 24000, "channels": 2}
+    adapter = ChunkedSttAdapter(description.parse_description(doc, source="stereo.yml"))
+    source = tmp_path / "recording.wav"
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((2, 2, 24000, 0, "NONE", ""))
+        wav.writeframes(b"\x00\x00\x01\x00" * (12000 + extra_frame))
+    seen = _serve_stt(fake_upstreams, lambda request: httpx.Response(200, json={"text": "words"}))
+
+    async def go():
+        upload = _Upload(source)
+        call, _ = _stt_run(tmp_path, [("file", upload)], max_duration_seconds=0.5)
+        call.wav16k_input = True
+        try:
+            return await adapter.invoke(STT_CONN, "stt.transcribe", call)
+        finally:
+            await call.cleanup.aclose()
+            upload.file.close()
+
+    if extra_frame:
+        with pytest.raises(stt.SttResourceLimitExceeded):
+            run(go())
+        assert not seen
+    else:
+        assert run(go()).status == 200
+        data = seen[0].content
+        with wave.open(io.BytesIO(data[data.index(b"RIFF"):])) as wav:
+            assert (wav.getframerate(), wav.getnchannels(), wav.getnframes()) == (24000, 2, 12000)
+            assert wav.readframes(12000) == b"\x00\x00\x01\x00" * 12000
 
 
 @pytest.mark.parametrize("normalize", [False, True])

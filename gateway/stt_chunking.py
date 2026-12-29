@@ -1847,8 +1847,11 @@ async def _execute_chunking(
 
     site.at("merge")
     try:
+        # The whole-upload guard may include a spare planning sample. The transcript
+        # ends at the same output frame as the last timed word.
         merged = merge_transcription_payloads(
-            payloads, pieces=segments if verbose else None, duration_seconds=verified_duration, sample_rate=piece_rate)
+            payloads, pieces=segments if verbose else None,
+            duration_seconds=round(segments[-1][1] * piece_rate) / piece_rate, sample_rate=piece_rate)
     except SttChunkResponseError as error:
         raise SttChunkResponseError("STT chunk replies could not be merged", cause="merge_failed") from error
     return ChunkingOutcome("chunked", attempts_started, merged_payload=merged)
