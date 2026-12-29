@@ -1182,6 +1182,11 @@ def _finite_positive_or_none(value: Any) -> float | None:
     return parsed
 
 
+# A streaming container may have no duration. Reserve one minute first and
+# double only when the decoder fills it, up to the same hard output limit.
+UNKNOWN_DURATION_TRIAL_S = 60
+
+
 async def decode_planning_pcm(
     source_path: Path,
     destination_path: Path,
@@ -1206,8 +1211,9 @@ async def decode_planning_pcm(
     if stop_after_seconds is not None:
         output_limit = min(output_limit, (math.floor(stop_after_seconds * sample_rate) + 1) * frame_bytes)
     trial_limit = output_limit
-    if resource_lease is not None and expected_duration_seconds and expected_duration_seconds > 0:
-        trial_limit = min(output_limit, (math.ceil(expected_duration_seconds * sample_rate) + 1) * frame_bytes)
+    if resource_lease is not None:
+        estimate = expected_duration_seconds or UNKNOWN_DURATION_TRIAL_S
+        trial_limit = min(output_limit, (math.ceil(estimate * sample_rate) + 1) * frame_bytes)
     while True:
         if resource_lease is not None:
             existing = resource_lease.written_bytes
@@ -1649,7 +1655,8 @@ async def _execute_chunking(
         source_channels = probed.channels
         if resource_lease is not None:
             resource_lease.workspace = source_path.parent
-            duration = min(probed.duration_seconds or config.max_duration_seconds, config.max_duration_seconds)
+        if resource_lease is not None and probed.duration_seconds:
+            duration = min(probed.duration_seconds, config.max_duration_seconds)
             planning_bytes = min(config.max_decoded_bytes, math.ceil(duration * _PLANNING_SAMPLE_RATE) * 2) + 2
             segment_bytes = min(config.max_decoded_bytes,
                 math.ceil(min(duration, config.max_segment_seconds) * source_sample_rate) * source_channels * 2 + 128)

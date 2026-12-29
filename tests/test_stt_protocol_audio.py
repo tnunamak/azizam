@@ -67,3 +67,35 @@ def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, t
         with wave.open(io.BytesIO(request.content[request.content.index(b"RIFF"):])) as wav:
             assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (rate, channels, 2)
             assert wav.getnframes() == seconds * rate
+
+
+@pytest.mark.parametrize("normalize", [False, True])
+def test_short_browser_recording_fits_small_spool(fake_upstreams, tmp_path, monkeypatch, normalize):
+    import subprocess
+    from gateway import stt_chunking as stt
+    from gateway.engine_protocol.chunked_stt import ChunkedSttAdapter
+
+    source = tmp_path / "browser.webm"
+    source.write_bytes(subprocess.check_output([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+        "-t", "0.2", "-c:a", "libopus", "-f", "webm", "pipe:1"]))
+    monkeypatch.setattr(stt, "_disk_free_bytes", lambda path: 4 * 1024**2)
+    seen = _serve_stt(fake_upstreams, lambda request: httpx.Response(200, json={"text": "short"}))
+    gate = stt.SttResourceGate()
+
+    async def go():
+        upload = _Upload(source)
+        call, _ = _stt_run(tmp_path, [("file", upload)], enabled=True, min_free_bytes=1)
+        call.wav16k_input = normalize
+        call.resource_lease = gate.acquire(request_id="short", config=call.execution, upload_bytes=source.stat().st_size)
+        call.resource_lease.workspace = tmp_path
+        try:
+            return await ChunkedSttAdapter().invoke(STT_CONN, "stt.transcribe", call)
+        finally:
+            await call.cleanup.aclose()
+            call.resource_lease.release()
+            upload.file.close()
+
+    assert run(go()).status == 200
+    assert len(seen) == 1
+    assert gate.active_count == 0
