@@ -153,6 +153,7 @@ class _SseTurn:
         self._release = release
         # Reserve space for a failure and the end marker even when the client has stopped reading.
         self._queue: asyncio.Queue[LiveEvent | None] = asyncio.Queue(maxsize=MAX_PENDING_EVENTS + 2)
+        self._space = asyncio.Event()
         self._send_lock = asyncio.Lock()
         self._finished = False       # the terminating chunk was written
         self._ended = False          # a terminal event (or the end marker) was queued
@@ -206,6 +207,7 @@ class _SseTurn:
     async def _events(self) -> AsyncIterator[LiveEvent]:
         while True:
             event = await self._queue.get()
+            self._space.set()
             if event is None:
                 return
             yield event
@@ -250,7 +252,7 @@ class _SseTurn:
                     self._status = event.status_code
                 elif isinstance(event, h11.Data):
                     if self._status == 200:
-                        self._feed(bytes(event.data))
+                        await self._feed(bytes(event.data))
                     else:
                         self._error_body += len(event.data)
                         if self._error_body > MAX_ERROR_BODY_BYTES:
@@ -282,7 +284,7 @@ class _SseTurn:
 
     # -- server-sent events -----------------------------------------------------------------------------------------
 
-    def _feed(self, data: bytes) -> None:
+    async def _feed(self, data: bytes) -> None:
         self._buffer += data
         while not self._ended:
             newline = self._buffer.find(b"\n")
@@ -292,14 +294,14 @@ class _SseTurn:
                 return
             line = bytes(self._buffer[:newline]).rstrip(b"\r").decode("utf-8", "replace")
             del self._buffer[:newline + 1]
-            self._line(line)
+            await self._line(line)
 
-    def _line(self, line: str) -> None:
+    async def _line(self, line: str) -> None:
         if line == "":
             data, name = "\n".join(self._data_lines), self._event_name
             self._data_lines, self._event_name = [], ""
             if data:
-                self._dispatch(name, data)
+                await self._dispatch(name, data)
         elif line.startswith("data:"):
             self._data_lines.append(line[5:].removeprefix(" "))
         elif line.startswith("event:"):
@@ -311,7 +313,18 @@ class _SseTurn:
             self._queue.put_nowait(failure)
             self._queue.put_nowait(None)
 
-    def _dispatch(self, name: str, data: str) -> None:
+    async def _settled(self, event: Delta | Final) -> None:
+        # One socket read can contain hundreds of settled words. Give an active
+        # reader time to catch up, keeping the last two slots for errors and EOF.
+        if self._queue.qsize() >= MAX_PENDING_EVENTS:
+            self._space.clear()
+            timeout = SEND_TIMEOUT_S
+            if self._deadline_at is not None:
+                timeout = min(timeout, self._deadline_at - time.monotonic())
+            await asyncio.wait_for(self._space.wait(), timeout)
+        self._queue.put_nowait(event)
+
+    async def _dispatch(self, name: str, data: str) -> None:
         if data.strip() == "[DONE]":
             if self._saw_final:
                 self._ended = True
@@ -331,13 +344,11 @@ class _SseTurn:
             # Revisions replace earlier text. Leave room for the authoritative final.
             if self._queue.qsize() < MAX_PENDING_EVENTS - 1:
                 self._queue.put_nowait(Partial(event["text"]))
-        elif self._queue.qsize() >= MAX_PENDING_EVENTS:
-            self._fail(_TIMEOUT)  # never silently lose settled text
         elif kind == "transcript.text.delta" and isinstance(event.get("delta"), str):
-            self._queue.put_nowait(Delta(event["delta"]))
+            await self._settled(Delta(event["delta"]))
         elif kind == "transcript.text.done" and isinstance(event.get("text"), str):
             self._saw_final = True
-            self._queue.put_nowait(Final(event["text"]))
+            await self._settled(Final(event["text"]))
         # any other event kind (a progress or keep-alive row) carries no transcript
 
 

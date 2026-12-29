@@ -53,9 +53,21 @@ class FullDuplexTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(len(events), 100)
             self.assertEqual(events[-1], Final(" ".join(f"word{i}" for i in range(200))))
 
-    async def test_a_slow_reader_who_misses_settled_text_gets_a_failure(self) -> None:
+    async def test_a_burst_of_settled_words_waits_for_the_reader(self) -> None:
         async with FakeLiveEngine(bytes_per_word=64) as engine:
             turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())
+            await turn.send(CHUNK * 2)
+            await turn.finish()
+            await until(lambda: turn._queue.qsize() >= 64)
+            events = await asyncio.wait_for(collect(turn), 3)
+            words = " ".join(f"word{i}" for i in range(200))
+            self.assertEqual("".join(event.text for event in events if isinstance(event, Delta)), words)
+            self.assertEqual(events[-1], Final(words))
+
+    async def test_a_slow_reader_who_misses_settled_text_gets_a_failure(self) -> None:
+        async with FakeLiveEngine(bytes_per_word=64) as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live",
+                                                     request(deadline_at=time.monotonic() + 0.5))
             await turn.send(CHUNK * 2)
             await turn.finish()
             await until(lambda: turn._closed)
