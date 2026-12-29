@@ -799,6 +799,12 @@ _THINK_OPEN_TAG = _THINKING_CONTROLS["open_marker"]
 _THINK_CLOSE_TAG = _THINKING_CONTROLS["close_marker"]
 
 
+def thinking_is_switched_off(body: Mapping[str, Any]) -> bool:
+    """Whether *body* itself carries the switch that :func:`apply_thinking_suppression` sets."""
+    switches = body.get(_THINKING_CONTROLS["container_field"])
+    return isinstance(switches, Mapping) and switches.get(ENABLE_THINKING_KEY) is False
+
+
 def apply_thinking_suppression(body: dict[str, Any]) -> None:
     """Suppress reasoning/thinking on *body* in-place via the standard mechanism.
 

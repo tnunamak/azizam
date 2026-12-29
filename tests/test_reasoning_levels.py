@@ -398,7 +398,9 @@ def test_responses_none_refuses_a_model_that_cannot_turn_reasoning_off(engine, m
     fake = routed_engine(monkeypatch, fake_upstreams, optional=True)
     response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": "none"}}, "/v1/responses"))
     assert response.status_code == 400, response.text
-    assert response.json()["error"]["code"] == "unsupported_reasoning_effort"
+    error = response.json()["error"]
+    assert (error["code"], error["message"]) == (
+        "unsupported_reasoning_effort", "The model does not support the requested reasoning effort.")
     assert fake.calls("chat") == []
 
 

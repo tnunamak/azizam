@@ -377,6 +377,7 @@ from gateway.transforms import (
     run_response_pipeline as _run_response_pipeline,
     TransformRequestError as _TransformRequestError,
     ENABLE_THINKING_KEY as _ENABLE_THINKING_KEY,
+    thinking_is_switched_off as _thinking_is_switched_off,
     normalize_chat_completion_payload as _normalize_chat_completion_payload,
 )
 from gateway import toolcall_detection
@@ -38371,8 +38372,7 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
         outer_receipt = auth_context.retention_receipt
         if outer_receipt is not None and outer_receipt.protocol == "openai.responses":
             # Read before any alias or service default can add a switch: only the caller's own "none" may be refused.
-            switches = parsed_body.get("chat_template_kwargs")
-            request.state.responses_off = isinstance(switches, dict) and switches.get("enable_thinking") is False
+            request.state.responses_off = _thinking_is_switched_off(parsed_body)
             request.state.responses_minimal = parsed_body.get("reasoning_effort") == "minimal"
 
     if request_path == "/v1/embeddings":
