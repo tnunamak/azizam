@@ -175,7 +175,7 @@ def profile(family: Family):
             (me_media, "_embedded_provenance_cached", "embedded tags and stat"),
             (me_media, "_source_projection", "sources"),
             (me_media, "_listed_entries", "poster and input exclusion"),
-            (me_media, "_entry_matches", "filters"),
+            (me_media, "_entry_page", "filters"),
             (me_media, "_build_job_item", "build"),
             (me_media, "_build_cache_item", "build"),
             (family, "path", "paths"),

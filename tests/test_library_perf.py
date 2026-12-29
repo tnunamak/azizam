@@ -517,3 +517,16 @@ def test_library_checks_only_relevant_sidecars_twice(tmp_path):
     providers["asset_catalog_provider"] = me_media.create_asset_catalog_provider(family.images)
     with patch.object(family, "providers", return_value=providers):
         assert family.page() == actual
+
+
+def test_page_parses_dates_once_and_only_for_matching_items(library: Library):
+    for index in range(5):
+        library.add(library.app_a, created_at=1_700_000_000 + index, model="one")
+    url = "/me/api/media"
+    with patch.object(me_media, "_date_to_epoch", wraps=me_media._date_to_epoch) as parse:
+        result = library.client.get(url, params={"limit": 1, "date_from": "2023-11-14", "end": "2023-11-14"})
+        assert result.status_code == 200 and result.json()["has_more"]
+        assert parse.call_count == 2
+    assert library.client.get(url, params={"model": "none", "start": "bad"}).status_code == 200
+    assert library.client.get(url, params={"model": "one", "start": "bad"}).status_code == 400
+    assert library.client.get(url, params={"start": "2025-01-01", "end": "bad"}).status_code == 200

@@ -1033,12 +1033,7 @@ def _list_media(
             prompt_memory_path=prompt_memory_path,
         )
     entries = _listed_entries(entries)
-    filtered = [entry for entry in entries if _entry_matches(entry, request)]
-    if source_filter is not None:
-        filtered = [entry for entry in filtered if entry.source_id == source_filter]
-    if cursor:
-        filtered = [entry for entry in filtered if entry.sort_key < cursor]
-    page = filtered[: limit + 1]
+    page = _entry_page(entries, request, source_filter, cursor, limit + 1)
     next_cursor = None
     if len(page) > limit:
         last = page[limit - 1]
@@ -1199,7 +1194,7 @@ class _Apps(content_makers.Apps):
         return self._by_hash
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class _Entry:
     """What filtering, sorting and paging need, without opening the file.
 
@@ -1377,8 +1372,18 @@ def _media_entries(
         """An asset's id is its bytes, so the same bytes stored after the deletion are a new item."""
         return asset_id in deleted and (claim_of(asset_id)[0] or 0) <= deleted[asset_id]
 
+    def build_job(probe, *, asset_id, asset, job, receipt, created_at, source):
+        return _build_job_item(
+            probe, asset_id=asset_id, asset=asset, job=job, receipt=receipt, created_at=created_at,
+            prompt_record=prompts.get(asset_id), source=source, request=request,
+            signed_url_builder=signed_url_builder, asset_path_resolver=asset_path_resolver,
+            asset_media_type_resolver=asset_media_type_resolver, asset_metadata_reader=asset_metadata_reader,
+            admin_db_path=admin_db_path, prompts=prompts, name_of=lambda source_id: claim_of(source_id)[1],
+        )
+
+    viewer = _library_viewer(scope)
     for job, receipt in _scoped_jobs(scope, jobs_path=media_jobs_path, receipts_path=receipts_path, only=only):
-        receipt = _label_receipt(receipt, _library_viewer(scope), apps)
+        receipt = _label_receipt(receipt, viewer, apps)
         job_source = None
         for asset in _iter_job_assets(job):
             asset_id = str(asset.get("asset_id") or asset.get("id") or "")
@@ -1401,14 +1406,8 @@ def _media_entries(
                 prompt=prompt_record.get("prompt_text") if prompt_record else None,
                 source_id=_source_id(job_source),
                 posters=(str(asset["poster_asset_id"]),) if asset.get("poster_asset_id") else (),
-                build=partial(
-                    _build_job_item, asset_id=asset_id, asset=asset, job=job, receipt=receipt,
-                    created_at=created_at, prompt_record=prompt_record, source=job_source, request=request,
-                    signed_url_builder=signed_url_builder, asset_path_resolver=asset_path_resolver,
-                    asset_media_type_resolver=asset_media_type_resolver,
-                    asset_metadata_reader=asset_metadata_reader, admin_db_path=admin_db_path, prompts=prompts,
-                    name_of=lambda source_id: claim_of(source_id)[1],
-                ),
+                build=partial(build_job, asset_id=asset_id, asset=asset, job=job, receipt=receipt,
+                              created_at=created_at, source=job_source),
             ))
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
         catalog = (asset_catalog_provider.scan(scope) if isinstance(asset_catalog_provider, LibraryCatalog)
@@ -2198,34 +2197,39 @@ def _media_title(prompt: str | None, kind: str, created_at: int | None, source: 
     return f"{noun} by {maker} · {date}"
 
 
-def _entry_matches(item: _Entry, request: Request) -> bool:
-    return _matches_media_filters(
-        {"kind": item.kind, "model": item.model, "workflow": item.workflow,
-         "prompt": item.prompt, "created_at": item.created_at},
-        request,
-    )
-
-
-def _matches_media_filters(item: Mapping[str, Any], request: Request) -> bool:
-    kind = request.query_params.get("kind")
-    if kind and item.get("kind") != kind:
-        return False
-    model = request.query_params.get("model")
-    if model and item.get("model") != model:
-        return False
-    workflow = request.query_params.get("workflow")
-    if workflow and item.get("workflow") != workflow:
-        return False
-    search = str(request.query_params.get("q") or request.query_params.get("search") or "").strip().lower()
-    if search and search not in str(item.get("prompt") or "").lower():
-        return False
-    start = _date_to_epoch(request.query_params.get("start") or request.query_params.get("date_from"))
-    if start is not None and int(item.get("created_at") or 0) < start:
-        return False
-    end = _date_to_epoch(request.query_params.get("end") or request.query_params.get("date_to"), end=True)
-    if end is not None and int(item.get("created_at") or 0) > end:
-        return False
-    return True
+def _entry_page(
+    entries: list[_Entry], request: Request, source: str | None, cursor: tuple[int, str] | None, count: int,
+) -> list[_Entry]:
+    """Walk only as far as one page and the next match. Facets still use all listed entries."""
+    params = request.query_params
+    kind, model, workflow = params.get("kind"), params.get("model"), params.get("workflow")
+    search = (params.get("q") or params.get("search") or "").strip().lower()
+    start_date = params.get("start") or params.get("date_from")
+    end_date = params.get("end") or params.get("date_to")
+    start = end = None
+    page = []
+    for item in entries:
+        if (kind and item.kind != kind) or (model and item.model != model) or (workflow and item.workflow != workflow):
+            continue
+        if search and search not in str(item.prompt or "").lower():
+            continue
+        # Preserve validation order. A bad date is only an error when an item reaches that filter.
+        if start_date and start is None:
+            start = _date_to_epoch(start_date)
+        if start is not None and int(item.created_at or 0) < start:
+            continue
+        if end_date and end is None:
+            end = _date_to_epoch(end_date, end=True)
+        if end is not None and int(item.created_at or 0) > end:
+            continue
+        if source is not None and item.source_id != source:
+            continue
+        if cursor and item.sort_key >= cursor:
+            continue
+        page.append(item)
+        if len(page) == count:
+            break
+    return page
 
 
 def _attempt_order(receipt: Mapping[str, Any]) -> tuple[int, int, str]:
