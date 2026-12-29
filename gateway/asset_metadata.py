@@ -8,6 +8,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -85,9 +86,17 @@ def _sidecar(path: str) -> dict:
         return {}
 
 
+@dataclass(frozen=True, slots=True)
+class CatalogNote:
+    """One file version. Copy its full contents only if the viewer may read the item."""
+
+    fields: dict
+    copy: Callable[[], dict]
+
+
 def catalog_note(
     path: str, select: Callable[[tuple[str, ...], tuple[str, ...]], bool] | None = None,
-) -> tuple[str | None, dict | None]:
+) -> tuple[str | None, CatalogNote | None]:
     """Read the declared id and copy only the records the caller selects."""
     note = _sidecar(path)
     ident = note.get("asset_id")
@@ -100,8 +109,13 @@ def catalog_note(
             return ()
         return tuple(v for v in value if isinstance(v, str))
 
-    if select(strings(note.get("maker_person_ids")), strings(note.get("owner_key_hashes"))):
-        return ident, deepcopy(note)
+    makers, owners = strings(note.get("maker_person_ids")), strings(note.get("owner_key_hashes"))
+    if select(makers, owners):
+        origin = note.get("origin")
+        request_id = origin.get("request_id") if isinstance(origin, dict) else None
+        fields = {"maker_person_ids": makers, "owner_key_hashes": owners,
+                  "origin": {"request_id": request_id if isinstance(request_id, str) else None}}
+        return ident, CatalogNote(fields, lambda: deepcopy(note))
     return ident, None
 
 

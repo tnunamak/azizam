@@ -74,7 +74,7 @@ class Family:
     def api_history(cls, root: Path):
         """566 visible items among 5,016 files. Most were made through an API without a job."""
         family = cls(root, 59, 446)
-        family.add_api_files(507, 4000, shared=1476)
+        family.add_api_files(507, 4000, shared=4000)
         return family
 
     def add_api_files(self, mine: int, others: int, *, shared: int):
@@ -92,8 +92,12 @@ class Family:
             data = invent.png_bytes(row[0].encode())
             digest = hashlib.sha256(data).hexdigest()
             prefix, suffix = ("ast_", ".custom") if i % 32 == 0 else ("img_", ".png")
-            note = {"asset_id": prefix + digest, "maker_person_ids": [maker],
-                    "owner_key_hashes": ["user:" + owner], "origin": {"request_id": row[0]}, "updated_at": at}
+            note = {"asset_id": prefix + digest, "owner_key_hashes": ["user:" + owner],
+                    "origin": {"request_id": row[0]}, "updated_at": at}
+            if owner == maker:
+                note["maker_person_ids"] = [maker]
+            else:
+                note["owner_key_hashes"].append("user:" + maker)
             invent.write_new(self.images / (digest + suffix), data)
             invent.write_new(self.images / (digest + ".meta.json"), json.dumps(note).encode())
         with closing(invent.connect(self.images.parent, "rw")) as db:

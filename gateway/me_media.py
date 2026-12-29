@@ -865,7 +865,7 @@ class LibraryCatalog:
                     return True
         return False
 
-    def scan(self, scope: _MediaScope | None = None) -> tuple[list[str], dict[str, dict]]:
+    def scan(self, scope: _MediaScope | None = None) -> tuple[list[str], dict[str, asset_metadata.CatalogNote]]:
         directory = _resolve_path(self.directory)
         names = directory_index.names(directory)
         if names is None:
@@ -873,7 +873,7 @@ class LibraryCatalog:
                 return [], {}
             names = os.listdir(directory)
         ids: set[str] = set()
-        candidates: dict[str, dict] = {}
+        candidates: dict[str, asset_metadata.CatalogNote] = {}
         select = partial(_cache_candidate, scope) if scope is not None else None
         prefix = os.path.join(str(directory), "")
         for name in names:
@@ -1444,38 +1444,57 @@ def _media_entries(
         else:
             catalog = asset_catalog_provider()
         candidates = []
-        request_ids = set()
+        unknown_makers = set()
         for asset_id in catalog:
             asset_id = str(asset_id or "")
             if not asset_id or asset_id in seen or only not in (None, asset_id) or still_deleted(asset_id):
                 continue
             # The disk scan already checked this digest's sidecar in this request.
-            metadata = notes_by_digest.get(_digest_of(asset_id))
-            if metadata is None:
+            note = notes_by_digest.get(_digest_of(asset_id))
+            if note is not None:
+                metadata = note.fields
+            else:
                 metadata = dict(asset_metadata_reader(asset_id) or {})
                 owners = {value for value in metadata.get("owner_key_hashes") or [] if isinstance(value, str)}
                 recorded = {value for value in metadata.get("maker_person_ids") or [] if isinstance(value, str)}
                 if not _cache_candidate(scope, recorded, owners):
                     continue
+            # Embedded ids override sidecar ids, including tags remembered after a detail
+            # read. Check the file version before choosing which receipt supplies a maker.
             path = asset_path_resolver(asset_id)
-            if path is None or not path.exists():
+            if path is None:
                 continue
             embedded = _embedded_provenance_cached(path, probe=False)
-            origin = _origin_of(metadata)
-            request_id = embedded.get("request_id") or origin.get("request_id")
-            if isinstance(request_id, str) and request_id:
-                request_ids.add(request_id)
-            else:
+            request_id = embedded.get("request_id") or _origin_request_id(metadata)
+            if not isinstance(request_id, str) or not request_id:
                 request_id = None
-            candidates.append((asset_id, path, metadata, embedded, origin, request_id))
+            if only is None and request_id and not any(metadata.get("maker_person_ids") or ()):
+                unknown_makers.add(request_id)
+            candidates.append((asset_id, path, metadata, embedded, request_id, note))
 
-        # A receipt may name the maker. Only fetch it for candidates, then apply
-        # the same maker decision before exposing any fields from the receipt.
+        # No access decision is stored. Reject unrelated files before copying their
+        # sidecars or decoding entire receipts. A single item needs only the full read.
+        facts = receipt_store.maker_facts(unknown_makers, path=receipts_path) if unknown_makers else {}
+        granted = []
+        request_ids = set()
+        for candidate in candidates:
+            asset_id, path, metadata, embedded, request_id, note = candidate
+            if only is None and not _cache_in_library(asset_id, metadata, facts.get(request_id), scope, apps):
+                continue
+            if not path.exists():
+                continue
+            granted.append(candidate)
+            if request_id:
+                request_ids.add(request_id)
         receipts = receipt_store.get_many(request_ids, audience="internal", path=receipts_path) if request_ids else {}
-        for asset_id, path, metadata, embedded, origin, request_id in candidates:
+        for asset_id, path, metadata, embedded, request_id, note in granted:
             receipt = receipts.get(request_id) if request_id else None
+            # Recheck with the actual receipt in case it changed between the two reads.
             if asset_id in seen or not _cache_in_library(asset_id, metadata, receipt, scope, apps):
                 continue
+            if note is not None:
+                metadata = note.copy()
+            origin = _origin_of(metadata)
             kind = _asset_kind(asset_id, metadata, partial(asset_media_type_resolver, asset_id, path))
             stored_at, given_name = asset_claims.latest(metadata, lambda key: decide_own(scope._key_viewer, (key,)))
             # A file someone made in a shared app has none of the first two; the end of its request is when it was made.
@@ -1764,6 +1783,12 @@ def _job_sources(
     return found
 
 
+def _origin_request_id(metadata: Mapping[str, Any]) -> str | None:
+    raw = metadata.get("origin")
+    value = raw.get("request_id") if isinstance(raw, Mapping) else None
+    return value.strip()[:200] if isinstance(value, str) and value.strip() else None
+
+
 def _origin_of(metadata: Mapping[str, Any]) -> dict[str, Any]:
     """What the asset's sidecar says made it (see ``proxy.store_asset_bytes``): the workflow's display name, the
     request id and the source assets with their names. Only short text and asset ids are kept."""
@@ -1777,7 +1802,7 @@ def _origin_of(metadata: Mapping[str, Any]) -> dict[str, Any]:
         for item in raw.get("sources") or []
         if isinstance(item, Mapping) and isinstance(item.get("asset_id"), str) and _parse_asset_id(item["asset_id"])
     ]
-    return {"workflow_name": text(raw.get("workflow_name")), "request_id": text(raw.get("request_id")), "sources": sources,
+    return {"workflow_name": text(raw.get("workflow_name")), "request_id": _origin_request_id(metadata), "sources": sources,
             "takes_text": raw.get("takes_text") is not False}
 
 

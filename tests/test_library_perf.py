@@ -560,7 +560,7 @@ def test_files_without_jobs_share_receipt_queries_and_keep_the_maker_check(tmp_p
         assert len(family.page(b"limit=100", person=1)["assets"]) == 6 + 1 + 8
         return scoped, (len(opens), len(reads))
 
-    assert measure(8) == measure(80) == ((1, 2), (2, 2))
+    assert measure(8) == measure(80) == ((1, 3), (3, 3))
 
 
 def test_one_library_item_checks_only_its_own_files(tmp_path, monkeypatch):
@@ -579,3 +579,49 @@ def test_one_library_item_checks_only_its_own_files(tmp_path, monkeypatch):
         del note["asset_id"]
         proxy._write_asset_metadata(upload, note)
         assert me_media.owned_library_asset(alice, upload, **providers)["id"] == upload
+
+
+def test_unstamped_uploads_use_receipt_makers_before_loading_full_receipts(tmp_path):
+    family = Family(tmp_path / "family", 12, 6)
+    alice, bob = family.people
+    shared = family.apps[2]
+    receipts = {
+        "shared": (shared, None),
+        "other": (None, bob),
+        "unknown": (None, None),
+        "mine": (None, alice),
+        "personal": (family.apps[1], None),
+        "invalid": (None, bob),
+    }
+    for key, (app, maker) in receipts.items():
+        receipt_store.record(RouteReceipt(
+            protocol="openai.images", intent="image.generate", path="/v1/images/generations",
+            request_id=key, app_id=app, maker_person_id=maker, status="succeeded",
+        ), path=family.receipts)
+    with sqlite3.connect(family.receipts) as db:
+        db.execute("UPDATE receipts SET receipt_json='bad' WHERE request_id='invalid'")
+    expected = set()
+    cases = [("shared", None, False), ("other", None, False), ("unknown", None, True),
+             ("mine", None, True), ("personal", None, False), ("gone", None, True),
+             ("invalid", None, True), ("mine", "other", False), ("other", "mine", True)]
+    for i, (key, embedded, visible) in enumerate(cases * 4):
+        digest = f"{i:064x}"
+        ident = "img_" + digest
+        picture = _png(8, 8)
+        if embedded:
+            picture = media_metadata.embed_png_text(picture, {
+                provenance.PROVENANCE_KEY: json.dumps({"request_id": embedded})})
+        family.path(ident).write_bytes(picture)
+        note = {"asset_id": ident, "owner_key_hashes": ["user:" + alice], "origin": {"request_id": key}}
+        (family.images / (digest + ".meta.json")).write_text(json.dumps(note))
+        if visible:
+            expected.add(ident)
+
+    with patch.object(receipt_store, "get_many", wraps=receipt_store.get_many) as full:
+        result = family.page(b"limit=100")
+    assert len(result["assets"]) == 12 + len(expected)
+    assert expected <= {entry["id"] for entry in result["assets"]}
+    fetched = {key for call in full.call_args_list for key in call.args[0]}
+    assert "mine" in fetched and not fetched.intersection({"shared", "other", "personal"})
+    with patch.object(receipt_store, "maker_facts", side_effect=receipt_store.get_many):
+        assert family.page(b"limit=100") == result

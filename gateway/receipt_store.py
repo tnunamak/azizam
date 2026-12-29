@@ -934,6 +934,34 @@ def stored(request_ids: Iterable[str], *, path: Path = DB_PATH) -> list[dict[str
     return out
 
 
+def maker_facts(request_ids: Iterable[str], *, path: Path = DB_PATH) -> dict[str, dict[str, Any]]:
+    """The two stored fields that decide who made an asset, before loading a full receipt.
+
+    Internal receipt projection changes neither field. Invalid retention entries are
+    omitted independently. Read from the JSON just as get_many does, even if the
+    separate App column disagrees. For nonstandard JSON defer to the normal reader.
+    """
+    ids = sorted(set(request_ids))
+    result = {}
+    fallback = []
+    with _conn(path) as conn:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            for key, raw in conn.execute(
+                "SELECT request_id, CASE WHEN json_valid(receipt_json) THEN "
+                "json_extract(receipt_json, '$.app_id', '$.maker_person_id') END "
+                f"FROM receipts WHERE request_id IN ({','.join('?' for _ in chunk)})", chunk,
+            ):
+                if raw is None:
+                    fallback.append(key)
+                    continue
+                app, maker = json.loads(raw)
+                result[key] = {"app_id": app, "maker_person_id": maker}
+    if fallback:
+        result.update(get_many(fallback, path=path))
+    return result
+
+
 def get_many(
     request_ids: Iterable[str],
     *,
