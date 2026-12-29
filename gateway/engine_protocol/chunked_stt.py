@@ -265,11 +265,11 @@ class _RunWire:
         pcm_limit = min(run.execution.max_decoded_bytes, int(run.execution.max_duration_seconds * rate) * frame_bytes)
         trial_limit = pcm_limit + frame_bytes
         try:
+            run.site.at("probe")
+            probed = await stt_chunking.probe_audio(stt_chunking.source_path(upload), config=run.execution,
+                cancellation_waiters=run.cancellation_waiters, deadline_at=run.deadline_at, on_cancel=run.on_cancel,
+                enforce_format_limits=False)  # The output is normalized before format admission.
             if run.resource_lease is not None:
-                run.site.at("probe")
-                probed = await stt_chunking.probe_audio(stt_chunking.source_path(upload), config=run.execution,
-                    cancellation_waiters=run.cancellation_waiters, deadline_at=run.deadline_at, on_cancel=run.on_cancel,
-                    enforce_format_limits=False)  # The output is normalized before format admission.
                 estimate = probed.duration_seconds or stt_chunking.UNKNOWN_DURATION_TRIAL_S
                 trial_limit = min(trial_limit, (int(estimate * rate) + 2) * frame_bytes)
             run.site.at("decode")
@@ -281,7 +281,7 @@ class _RunWire:
                     [
                         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                         "-i", os.fspath(stt_chunking.source_path(upload)),
-                        "-vn", "-ac", str(channels), "-ar", str(rate), "-acodec", "pcm_s16le",
+                        "-map", f"0:a:{probed.audio_index}", "-vn", "-ac", str(channels), "-ar", str(rate), "-acodec", "pcm_s16le",
                         "-t", str(trial_limit / (rate * frame_bytes)), "-fs", str(trial_limit + 128),
                         os.fspath(destination),
                     ],

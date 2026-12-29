@@ -497,6 +497,7 @@ class ProbedAudio:
     duration_seconds: float
     sample_rate: int
     channels: int
+    audio_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -1138,7 +1139,7 @@ async def probe_audio(
             "-v",
             "error",
             "-show_entries",
-            "format=duration:stream=codec_type,sample_rate,channels",
+            "format=duration:stream=codec_type,sample_rate,channels:stream_disposition=default",
             "-of",
             "json",
             os.fspath(source_path),
@@ -1155,7 +1156,9 @@ async def probe_audio(
             stream for stream in (payload.get("streams") or [])
             if isinstance(stream, Mapping) and stream.get("codec_type") == "audio"
         ]
-        stream = audio_streams[0]
+        audio_index = next((i for i, row in enumerate(audio_streams)
+                            if (row.get("disposition") or {}).get("default")), 0)
+        stream = audio_streams[audio_index]
         sample_rate = int(stream.get("sample_rate"))
         channels = int(stream.get("channels"))
         duration = _finite_positive_or_none(
@@ -1169,7 +1172,7 @@ async def probe_audio(
         raise SttResourceLimitExceeded("Audio format exceeds the configured STT limit")
     # Container and packet durations can be absent or false. Only bounded PCM
     # decoding enforces duration/decoded-byte budgets; this duration is advisory.
-    return ProbedAudio(duration or 0.0, sample_rate, channels)
+    return ProbedAudio(duration or 0.0, sample_rate, channels, audio_index)
 
 
 def _finite_positive_or_none(value: Any) -> float | None:
@@ -1197,6 +1200,7 @@ async def decode_planning_pcm(
     on_cancel: Callable[[], None] | None,
     sample_rate: int = _PLANNING_SAMPLE_RATE,
     channels: int = 1,
+    audio_index: int = 0,
     stop_after_seconds: float | None = None,
     resource_lease: SttResourceLease | None = None,
     expected_duration_seconds: float | None = None,
@@ -1224,7 +1228,7 @@ async def decode_planning_pcm(
             [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-i", os.fspath(source_path),
-                "-map", "0:a:0",
+                "-map", f"0:a:{audio_index}",
                 "-vn", "-ac", str(channels), "-ar", str(sample_rate), "-f", "s16le",
                 "-t", str(trial_limit / bytes_per_second), "-fs", str(trial_limit),
                 os.fspath(destination_path),
@@ -1373,6 +1377,7 @@ async def extract_segment(
     on_cancel: Callable[[], None] | None,
     source_format: tuple[int, int],
     source_is_pcm: bool = False,
+    audio_index: int = 0,
 ) -> None:
     _validate_media_paths(source_path, config, destination_path)
     expected = end_seconds - start_seconds
@@ -1396,7 +1401,7 @@ async def extract_segment(
             *input_options,
             "-i",
             os.fspath(source_path),
-            "-map", "0:a:0",
+            "-map", f"0:a:{audio_index}",
             "-af", trim + ",asetpts=PTS-STARTPTS",
             "-t", str(_segment_sample_count(start_seconds, end_seconds, rate) / rate),
             "-fs", str(config.max_decoded_bytes),
@@ -1535,7 +1540,7 @@ async def guard_uncut_uploads(
             await decode_planning_pcm(path, pcm_path, config=config, cancellation_waiters=cancellation_waiters,
                                       deadline_at=deadline_at, on_cancel=on_cancel,
                                       sample_rate=probed.sample_rate, channels=probed.channels,
-                                      stop_after_seconds=config.max_segment_seconds, resource_lease=resource_lease,
+                                      audio_index=probed.audio_index, stop_after_seconds=config.max_segment_seconds, resource_lease=resource_lease,
                                       expected_duration_seconds=probed.duration_seconds)
             duration = pcm_path.stat().st_size / (probed.sample_rate * probed.channels * 2)
         except SttMediaCommandFailed as error:
@@ -1651,6 +1656,7 @@ async def _execute_chunking(
             on_cancel=on_cancel,
         )
         site.at("decode")
+        audio_index = probed.audio_index
         source_sample_rate = probed.sample_rate
         source_channels = probed.channels
         if resource_lease is not None:
@@ -1671,7 +1677,7 @@ async def _execute_chunking(
                 deadline_at=deadline_at,
                 on_cancel=on_cancel,
                 resource_lease=resource_lease,
-                expected_duration_seconds=probed.duration_seconds,
+                expected_duration_seconds=probed.duration_seconds, audio_index=audio_index,
             )
             planning_duration = pcm_path.stat().st_size / (_PLANNING_SAMPLE_RATE * 2)
             verified_duration = planning_duration + (1 / _PLANNING_SAMPLE_RATE if source_sample_rate != _PLANNING_SAMPLE_RATE else 0)
@@ -1709,7 +1715,7 @@ async def _execute_chunking(
                 await decode_planning_pcm(source_path, extraction_source, config=config,
                     cancellation_waiters=cancellation_waiters, deadline_at=deadline_at, on_cancel=on_cancel,
                     sample_rate=source_sample_rate, channels=source_channels,
-                    resource_lease=resource_lease, expected_duration_seconds=verified_duration)
+                    resource_lease=resource_lease, expected_duration_seconds=verified_duration, audio_index=audio_index)
             decoded_duration = extraction_source.stat().st_size / (source_sample_rate * source_channels * 2)
             if decoded_duration != planning_duration:
                 segments = await asyncio.to_thread(plan_quietest_frame_segments, duration_seconds=decoded_duration, **plan_options)
@@ -1778,7 +1784,7 @@ async def _execute_chunking(
                     deadline_at=deadline_at,
                     on_cancel=on_cancel,
                     source_format=(source_sample_rate, source_channels),
-                    source_is_pcm=source_is_pcm,
+                    source_is_pcm=source_is_pcm, audio_index=0 if source_is_pcm else audio_index,
                 )
             except SttSetupFailure as error:
                 # Extraction failure before the first backend attempt may use
