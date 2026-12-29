@@ -207,7 +207,10 @@ class EndingTests(unittest.IsolatedAsyncioTestCase):
         async with server:
             target = Connection(address=f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", timeouts=Timeouts())
             turn = await LivePcmSseAdapter().invoke(target, "stt.live", request(deadline_at=time.monotonic() + 0.2))
-            events = await asyncio.wait_for(collect(turn), 3)
+            try:
+                events = await asyncio.wait_for(collect(turn), 3)
+            finally:
+                await turn.abort()  # an open turn would keep the server from closing
             self.assertEqual([e.code for e in events], ["engine_timeout"])
 
 
