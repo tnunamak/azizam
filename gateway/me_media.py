@@ -1383,8 +1383,21 @@ def _media_entries(
     apps = _Apps(admin_db_path)
     out: list[_Entry] = []
     seen: set[str] = set()
-    prompts = prompt_memory.get_person_prompts(scope.viewer_person_id, path=prompt_memory_path)
-    deleted = _deleted_asset_ids(scope, admin_db_path)
+    jobs = _scoped_jobs(scope, jobs_path=media_jobs_path, receipts_path=receipts_path, only=only)
+    if only is None:
+        prompts = prompt_memory.get_person_prompts(scope.viewer_person_id, path=prompt_memory_path)
+    else:
+        # A job can name its inputs by their prompts as well as its own.
+        needed = {only}
+        for job, _ in jobs:
+            needed.update(key for key in _nested(job, "metadata", "sources") or ()
+                          if isinstance(key, str) and _parse_asset_id(key))
+        prompts = {}
+        for key in needed:
+            prompt = prompt_memory.get(key, scope.viewer_person_id, path=prompt_memory_path)
+            if prompt is not None:
+                prompts[key] = prompt
+    deleted = _deleted_asset_ids(scope, admin_db_path, only=only)
     hidden = media_jobs.hidden_assets(scope.user_ids, path=media_jobs_path) if scope.user_ids else set()
 
     @functools.lru_cache(maxsize=None)  # for this listing only: one file may be asked about several times
@@ -1407,7 +1420,7 @@ def _media_entries(
         )
 
     viewer = _library_viewer(scope)
-    for job, receipt in _scoped_jobs(scope, jobs_path=media_jobs_path, receipts_path=receipts_path, only=only):
+    for job, receipt in jobs:
         receipt = _label_receipt(receipt, viewer, apps)
         job_source = None
         for asset in _iter_job_assets(job):
@@ -1861,16 +1874,16 @@ def _deleted_since(job: Mapping[str, Any], asset_id: str, deleted: Mapping[str, 
     return asset_id in deleted and float(job.get("created_at") or 0) <= deleted[asset_id]
 
 
-def _deleted_asset_ids(scope: _MediaScope, path: Path) -> dict[str, float]:
+def _deleted_asset_ids(scope: _MediaScope, path: Path, *, only: str | None = None) -> dict[str, float]:
     """The assets the scope's people deleted, in the Library or with a key of an app they own, and when they last did."""
     if scope.user_ids is None:
         return {}
     # One query for the people and all their apps: a count per app would grow with the household.
-    return _audited_deletions(path, actor_ids=tuple(dict.fromkeys((*scope.user_ids, *(scope.app_ids or ())))))
+    return _audited_deletions(path, actor_ids=tuple(dict.fromkeys((*scope.user_ids, *(scope.app_ids or ())))), only=only)
 
 
 def _audited_deletions(
-    path: Path, *, actor_ids: tuple[str, ...] | None = None, removed_only: bool = False,
+    path: Path, *, actor_ids: tuple[str, ...] | None = None, removed_only: bool = False, only: str | None = None,
 ) -> dict[str, float]:
     """Every asset these actors deleted and when they last did, from the audit trail. Everyone's when no actor is named.
 
@@ -1879,7 +1892,7 @@ def _audited_deletions(
     cursor: dict[str, Any] = {}
     while True:
         events = admin_store.list_audit(
-            actor_ids=actor_ids, action_prefix="media.asset.delete",
+            actor_ids=actor_ids, target_id=only, action_prefix="media.asset.delete",
             limit=500, path=path, **cursor,
         )
         for event in events:  # newest first

@@ -571,8 +571,13 @@ def test_one_library_item_checks_only_its_own_files(tmp_path, monkeypatch):
     providers.update(asset_metadata_reader=proxy._read_asset_metadata, asset_path_resolver=proxy.asset_cache_path)
     alice, bob = family.people
     upload = family.ids["upload"]
-    with patch.object(me_media.LibraryCatalog, "scan", side_effect=AssertionError("scanned the whole catalog")):
+    with (patch.object(me_media.LibraryCatalog, "scan", side_effect=AssertionError("scanned the whole catalog")),
+          patch.object(me_media.prompt_memory, "get_person_prompts", side_effect=AssertionError("read all prompts")),
+          patch.object(admin_store, "list_audit", wraps=admin_store.list_audit) as audit):
         assert me_media.owned_library_asset(alice, upload, **providers)["id"] == upload
+        assert audit.call_args.kwargs["target_id"] == upload
+        assert me_media.owned_library_asset(alice, family.ids["video"], **providers)["prompt"] == "Moonlit river"
+        assert me_media.owned_library_asset(alice, family.ids["deleted"], **providers) is None
         assert me_media.owned_library_asset(bob, upload, **providers) is None
         assert me_media.owned_library_asset(alice, "aud_" + upload[4:], **providers) is None
         note = proxy._read_asset_metadata(upload)
