@@ -504,27 +504,27 @@ def media_jobs(run):
                               headers={**auth, "X-Azizam-Tag": "verify-" + uuid.uuid4().hex})
         fbody = failed_hearing.json() if failed_hearing.headers.get(
             "content-type", "").startswith("application/json") else {}
-        # Today the caller gets a generic refusal and the engine's reason is
-        # dropped; the exact wrong wording is the KNOWN mark.
-        generic = (fbody.get("error") or {}).get("message", "")
+        # The engine can echo private input. Only the gateway's own words
+        # belong here, followed by the history notice if the file was kept.
+        reason = "The speech engine could not detect speech in the audio."
+        error = fbody.get("error") or {}
+        message = error.get("message", "")
         claims.check("transcript-failure-says-why",
-                     failed_hearing.status_code >= 400
-                     and TRANSCRIPT_FAIL in json.dumps(fbody),
-                     "a refusal that carries the engine's exact reason",
-                     {"status": failed_hearing.status_code, "body": failed_hearing.text[:300]},
-                     known=generic.startswith("The engine rejected the request."))
+                     failed_hearing.status_code == 400 and error.get("cause") == "no_speech"
+                     and (message == reason or message.startswith(reason + " The recording is kept "))
+                     and "fixture ears" not in json.dumps(fbody),
+                     reason, {"status": failed_hearing.status_code, "message": message})
         try:
             hearing_row = run.record(failed_hearing)
             hearing_receipt = hearing_row["receipt"]
         except Exception:
             hearing_receipt = {}
+        failure = (hearing_receipt.get("stt") or {}).get("failure") or {}
         claims.check("transcript-failure-in-activity",
-                     hearing_receipt.get("status") in ("failed", "error")
-                     and TRANSCRIPT_FAIL in json.dumps(hearing_receipt),
-                     "the Activity record of the failed transcription carries its exact reason",
-                     {k: hearing_receipt.get(k) for k in ("status", "requested_model", "error")},
-                     known=hearing_receipt.get("status") == "failed"
-                     and not hearing_receipt.get("error"))
+                     hearing_receipt.get("status") == "failed"
+                     and failure.get("cause") == "no_speech" and failure.get("person") == reason
+                     and "fixture ears" not in json.dumps(hearing_receipt),
+                     reason, {"status": hearing_receipt.get("status"), "failure": failure})
 
         music = call("POST", "/openai/v1/audio/generate",
                      json={"type": "music", "prompt": prompt("music"),

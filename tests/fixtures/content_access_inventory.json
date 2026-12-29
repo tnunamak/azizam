@@ -176,7 +176,7 @@
     {
       "path": "proxy.py",
       "function": "gateway_image_generations_media_job",
-      "source_sha256": "a57fc6a206dd857c099d5868de3a8862c6fecbfd1250921b3c73089f4e46fbfb",
+      "source_sha256": "0cccdab292ad245bbecbbe26a4101fb87c8b0f7cecd3f5e255b9f76193a273cc",
       "call": "append_event",
       "event": "'queued'",
       "access": "content:job:read"
