@@ -14,7 +14,9 @@
     "model_compatibility_error": "839573be84f80b51050bdb7c9577cdcaef9352b5772f4f52a6aad6aa1bfe5602",
     "proxy_graph_video_create": "92253e7f0605131fb5411d78e23d18ab184adf00cc17bd74d883012494ce48d0",
     "_parse_chain_options": "7816f65a5aecba3cacc7e3fc90051fcf6b8879bf92874a199e32b6daca574298",
-    "_parse_chain_shots": "f51aae326fd7f889f640b7145834b40212265bc25860a0d4d22a2b05c3089659"
+    "_parse_chain_shots": "f51aae326fd7f889f640b7145834b40212265bc25860a0d4d22a2b05c3089659",
+    "_resolve_video_workflow_asset": "d5474f73072eac355a348419947f0aab1bdd5044969ac77fa939fb8642a437d9",
+    "_reference_picture_type": "a2a97fe46451526f4ec8da18796cf00cf50bd7c3090043cf1f1871f8a2092d8e"
   },
   "grid_sha256": "27ff3458d1c3f59aac16698c5d434f70c250656b1a35052d79393ba5338b1d98",
   "proxy_blob": "24dc7738957c8e5aa8f2c160a74c076f3e19c6ab",
@@ -117,7 +119,6 @@
     "_resolve_input_reference": "d58885155656e2895667647c81d0652ac7c56ea29cbe14b798695ebc510e1ee3",
     "_resolve_reference_asset": "811f94d9bc8a5bd9e834e6d2e83f0a9f1e3007b822d3eaef99f70db7c83d492c",
     "_resolve_reference_upload": "74758275ff66c7f56c03762d742c54447cb45da4eec6fbbacd34203c59057464",
-    "_resolve_video_workflow_asset": "d5474f73072eac355a348419947f0aab1bdd5044969ac77fa939fb8642a437d9",
     "_resolve_video_workflow_assets": "f1b8b18a0e9a431b3fdaf1a0254f2d4456ce8e47e4bbc99ba60c01c0bf3b03d8",
     "_result_refusal_response": "b07f5aeb24840b94314011acfa8295ed5763e5399ea32fad8d13292a7e1474ea",
     "_row_route_policy": "99c953bc170d1811ff3f765903409bed1cd3ce12fd7655cdd0d22e791fca4eeb",
