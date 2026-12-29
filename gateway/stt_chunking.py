@@ -1141,7 +1141,7 @@ async def probe_audio(
             "-show_entries",
             "format=duration:stream=codec_type,sample_rate,channels:stream_disposition=default",
             "-of",
-            "json",
+            "json=compact=1",
             os.fspath(source_path),
         ],
         timeout_seconds=min(30.0, config.timeout_seconds),
