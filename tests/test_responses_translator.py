@@ -226,6 +226,14 @@ class ResponsesTranslatorTests(unittest.TestCase):
         messages = rt.to_chat_completions({"input": [asked, {"role": "user", "content": "and now?"}]})["messages"]
         self.assertEqual(messages[0]["content"], "read" + rt.UNREAD_FILE_MARK)
 
+    def test_a_saved_turn_with_a_file_can_be_built_again(self):
+        for file in ({"type": "file", "file": {"file_data": "data:application/pdf;base64,AA=="}},
+                     {"type": "input_file", "file_data": "data:application/pdf;base64,AA=="}):
+            with self.subTest(file=file):
+                saved = [{"role": "user", "content": [{"type": "input_text", "text": "read"}, file]}]
+                messages = rt.stored_chain_to_messages([{"request_json": {"input": saved}, "response_json": {"output": []}}])
+                self.assertEqual(messages, [{"role": "user", "content": "read" + rt.UNREAD_FILE_MARK}])
+
     def test_another_fault_beside_a_file_keeps_its_own_code(self):
         file = {"role": "user", "content": [{"type": "input_file", "file_data": "data:application/pdf;base64,AA=="}]}
         with self.assertRaises(rt.ResponsesTranslationError) as raised:

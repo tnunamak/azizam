@@ -157,9 +157,10 @@ def _is_sent_file(part: Any) -> bool:
     return not (isinstance(held, dict) and held.get("file_id"))
 
 
-def _with_earlier_files_marked(items: list) -> list:
-    """A file from before the newest user message becomes a mark, so a chat that moved to a local model can go on."""
-    newest = max((i for i, item in enumerate(items) if isinstance(item, str)
+def _with_earlier_files_marked(items: list, *, saved: bool = False) -> list:
+    """A file from before the newest user message becomes a mark, so a chat that moved to a local model can go on.
+    In a saved turn every item is from earlier."""
+    newest = len(items) if saved else max((i for i, item in enumerate(items) if isinstance(item, str)
                   or (isinstance(item, dict) and item.get("type") in (None, "message") and item.get("role") == "user")), default=0)
 
     def marked(item: Any) -> Any:
@@ -366,7 +367,7 @@ def resolve_item_references(input_value: Any, find: Callable[[str], Optional[dic
     return resolved
 
 
-def _input_to_messages(input_value: Any) -> list[dict]:
+def _input_to_messages(input_value: Any, *, saved: bool = False) -> list[dict]:
     """Top-level Responses `input` -> list of Chat Completions messages."""
     if input_value is None:
         return []
@@ -375,7 +376,7 @@ def _input_to_messages(input_value: Any) -> list[dict]:
     if isinstance(input_value, list):
         messages: list[dict] = []
         seen_ids: set[str] = set()
-        for index, item in enumerate(_with_earlier_files_marked(input_value)):
+        for index, item in enumerate(_with_earlier_files_marked(input_value, saved=saved)):
             if isinstance(item, dict) and "id" in item:
                 item_id = item["id"]
                 if not isinstance(item_id, str) or not item_id or item_id in seen_ids:
@@ -1143,7 +1144,7 @@ def stored_chain_to_messages(chain: list[dict]) -> list[dict]:
         # Inputs for this turn — but DO NOT re-prepend `instructions`; only
         # the latest call's `instructions` (or current call's) should apply.
         # We still need to walk input items as user/tool messages.
-        turn_messages = _input_to_messages(req.get("input"))
+        turn_messages = _input_to_messages(req.get("input"), saved=True)
         messages.extend(turn_messages)
 
         # Assistant output from this turn.
