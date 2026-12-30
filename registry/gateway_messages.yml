@@ -149,6 +149,7 @@ tables:
     member_origin_forbidden: Use your account page on this gateway to make changes.
     context_length_exceeded: The request is longer than the model's context window.
     plan_unsupported_content: This plan model cannot use a part of the request, for example a picture or a file.
+    files_not_accepted: This model cannot read files. Send the text of the file, or pick a model whose entry in the model list takes files.
     unsupported_reasoning_effort: The model does not support the requested reasoning effort.
     model_not_found: The model was not found.
     model_not_deployed: The model is not deployed.

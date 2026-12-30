@@ -261,7 +261,7 @@ async def _asked(handler: Handler, attempt: Request, wait: float | None, *, boun
             response = await handler(attempt)
             if response.status_code >= 400:
                 response = await _read_error(response)
-                return response, _StreamFailure(response.status_code, error_code(response.body) or f"http_{response.status_code}",
+                return response, _StreamFailure(response.status_code, getattr(response, "refusal_code", None) or error_code(response.body) or f"http_{response.status_code}",
                                                 told=bool(response.body))
             if isinstance(response, StreamingResponse) and not bound:
                 return await _started(response, hold=max(HOLD_SECONDS, wait or 0.0))

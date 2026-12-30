@@ -254,6 +254,10 @@
    "This plan model cannot use a part of the request, for example a picture or a file."
   ],
   [
+   "files_not_accepted",
+   "This model cannot read files. Send the text of the file, or pick a model whose entry in the model list takes files."
+  ],
+  [
    "unsupported_reasoning_effort",
    "The model does not support the requested reasoning effort."
   ],

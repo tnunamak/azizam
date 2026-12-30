@@ -133,6 +133,18 @@ def test_a_wrong_request_is_not_sent_to_the_next_model(router, path):
     assert response.status_code == 400 and router.models == ["model-a"]
 
 
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+@pytest.mark.parametrize("path", ROUTES)
+def test_a_model_that_cannot_read_a_file_passes_the_request_on_and_alone_says_why(router, path, stream):
+    router.down["model-a"] = (400, "files_not_accepted")
+    response, text = send(path, stream=stream)
+    assert response.status_code == 200 and "From b" in text, text
+    assert router.models == ["model-a", "model-b"]
+    assert response.headers["x-azizam-fallback"] == "model-a->model-b (files_not_accepted)"
+    response, text = send(path, stream=stream, model="model-a")
+    assert response.status_code == 400 and "This model cannot read files." in text, text
+
+
 def test_a_name_with_one_model_never_moves(router):
     router.down["model-a"] = (503, "model_loading")
     for model in ("fast", "model-a"):

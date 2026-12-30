@@ -1,7 +1,8 @@
-"""An asyncio clock for in-process fakes, with no socket or worker-thread I/O.
+"""An asyncio clock for in-process fakes, with no socket I/O.
 
 Ready callbacks run normally. Once all tasks are waiting, jump to the next
-scheduled timer instead of sleeping on the host clock. asyncio's real timeout
+scheduled timer instead of sleeping on the host clock, unless worker-thread
+I/O is still pending. asyncio's real timeout
 and cancellation machinery therefore runs at exact virtual deadlines.
 """
 from __future__ import annotations
@@ -20,15 +21,32 @@ class VirtualEventLoop(asyncio.SelectorEventLoop):
         super().__init__()
         self.now = 0.0
         self._stationary_steps = 0
+        self._executor_pending = set()
+        self._executor_shutdown = False
 
     def time(self):
         return self.now
 
+    def run_in_executor(self, executor, func, *args):
+        future = super().run_in_executor(executor, func, *args)
+        self._executor_pending.add(future)
+        future.add_done_callback(self._executor_pending.discard)
+        return future
+
+    async def shutdown_default_executor(self, timeout=None):
+        # The standard loop starts a separate thread to join its workers.
+        self._executor_shutdown = True
+        try:
+            await super().shutdown_default_executor(timeout)
+        finally:
+            self._executor_shutdown = False
+
     def _run_once(self):
         # This test-only adapter depends on the pinned CPython asyncio loop.
-        # No real I/O may be pending: advancing past it would change ordering.
+        # While a thread is completing, the selector can wait for its wakeup.
+        # The real watchdog still bounds that wait.
         before = self.now
-        if not self._ready:
+        if not self._ready and not self._executor_pending and not self._executor_shutdown:
             timers = [handle.when() for handle in self._scheduled if not handle.cancelled()]
             if not timers:
                 raise AssertionError("virtual tasks stalled without a timer")

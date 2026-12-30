@@ -859,6 +859,14 @@ async def execute_paid_litellm(
             await client.aclose()
 
 
+def _sends_a_file(items) -> bool:
+    """Whether these Responses input items hold a file, and none is a file id, which belongs to one account."""
+    files = [part for item in (items if isinstance(items, list) else ()) if isinstance(item, Mapping)
+             for held in (item.get("content"), item.get("output")) if isinstance(held, list)
+             for part in held if isinstance(part, Mapping) and (part.get("type") == "input_file" or part.get("file_id"))]
+    return bool(files) and not any(part.get("file_id") for part in files)
+
+
 def prepare_route_request(body, record, provider, *, surface):
     """Cheap protocol/price compatibility; no credential or upstream operation."""
     from gateway.provider_protocols import RequestError
@@ -880,7 +888,9 @@ def prepare_route_request(body, record, provider, *, surface):
                 dict(body), defer_minimal=bool(local_levels),
             )
         except responses_translator.ResponsesTranslationError as error:
-            raise RequestError(error.code, error.message, param=error.param) from error
+            # The next member of the group may read files.
+            code = "files_not_accepted" if _sends_a_file(original.get("input")) else error.code
+            raise RequestError(code, error.message, param=error.param) from error
     payload = {**body, "model": str(record["id"])}
     reasoning = original.get("reasoning")
     if reasoning is not None and surface == "responses":

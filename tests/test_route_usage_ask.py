@@ -123,3 +123,27 @@ async def test_a_local_member_of_a_group_refuses_a_file_and_is_never_asked(harne
                                body={"model": "lg", "messages": [{"role": "user", "content": [file]}]})
     assert (response.status_code, json.loads(response.body)["error"]["code"]) == (400, "files_not_accepted")
     assert model_fallbacks.moves_on(400, model_fallbacks.error_code(response.body), first=True)
+
+
+@async_test
+@pytest.mark.parametrize("surface", ["responses", "chat"])
+async def test_a_file_goes_past_the_local_member_of_a_group_to_the_plan_model(harness, monkeypatch, tmp_path, surface) -> None:
+    async def local(*_a, **_kw):
+        raise AssertionError("the engine would leave the file out and answer without it")
+
+    monkeypatch.setattr(proxy, "_forward_litellm_proxy_request", local)
+    monkeypatch.setattr(proxy, "_target_activation", lambda context: "existing_only")
+    plan = harness.services["plan-source"]
+    plan = {**plan, "config": {**plan["config"], "models": [{"id": "plain", "upstream_model": "gpt-test", "execution_only": True}]}}
+    config = LOCAL["eng"]["config"]
+    group = {**config["models"][0], "routes": [*config["models"][0]["routes"],
+                                               {"id": "plan/plain", "service_id": "plan-source", "model_id": "plain"}]}
+    services = {"plan-source": plan, "eng": {**LOCAL["eng"], "config": {**config, "models": [group, config["models"][1]]}}}
+    data = "data:application/pdf;base64,JVBE"
+    said = ({"input": [{"role": "user", "content": [{"type": "input_file", "filename": "a.pdf", "file_data": data}]}]} if surface == "responses"
+            else {"messages": [{"role": "user", "content": [{"type": "file", "file": {"filename": "a.pdf", "file_data": data}}]}]})
+    _, response = await _route(harness, monkeypatch, tmp_path, surface=surface, services=services, body={"model": "lg", "stream": True, **said})
+    assert response.status_code == 200, response.body
+    await consume(response)
+    sent = [json.loads(call.content) for call in harness.upstream.calls if call.url.path == "/v1/responses"]
+    assert len(sent) == 1 and sent[0]["input"][0]["content"][0]["file_data"] == data
