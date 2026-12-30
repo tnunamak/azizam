@@ -208,7 +208,31 @@ class ResponsesTranslatorTests(unittest.TestCase):
                 rt.to_chat_completions({"input": [{"role": "user", "content": [
                     {"type": "input_text", "text": "describe"}, part]}]})
             self.assertEqual(raised.exception.param, "input[0].content[1]")
-            self.assertEqual(raised.exception.code, "unsupported_operation")
+            self.assertEqual(raised.exception.code, "unsupported_operation" if part.get("file_id") else "files_not_accepted")
+
+    def test_a_file_id_in_the_chat_spelling_stays_with_its_account(self):
+        with self.assertRaises(rt.ResponsesTranslationError) as raised:
+            rt.to_chat_completions({"input": [{"role": "user", "content": [
+                {"type": "input_file", "file": {"file_id": "file_test"}}]}]})
+        self.assertEqual(raised.exception.code, "unsupported_operation")
+
+    def test_another_fault_beside_a_file_keeps_its_own_code(self):
+        file = {"role": "user", "content": [{"type": "input_file", "file_data": "data:application/pdf;base64,AA=="}]}
+        with self.assertRaises(rt.ResponsesTranslationError) as raised:
+            rt.to_chat_completions({"input": [{"type": "additional_tools", "tools": []}, file]})
+        self.assertEqual(raised.exception.code, "unsupported_operation")
+
+    def test_a_file_from_earlier_in_the_chat_becomes_a_mark(self):
+        file = {"type": "input_file", "file_data": "data:application/pdf;base64,AA=="}
+        items = [{"role": "user", "content": [{"type": "input_text", "text": "read"}, file]},
+                 {"type": "function_call", "call_id": "c", "name": "f", "arguments": "{}"},
+                 {"type": "function_call_output", "call_id": "c", "output": [file]},
+                 {"role": "assistant", "content": "done"}, {"role": "user", "content": "and now?"}]
+        messages = rt.to_chat_completions({"input": items})["messages"]
+        self.assertEqual(messages[0]["content"], "read" + rt.UNREAD_FILE_MARK)
+        self.assertIn(rt.UNREAD_FILE_MARK, messages[2]["content"])
+        self.assertEqual(messages[-1]["content"], "and now?")
+        self.assertEqual(items[0]["content"][1], file)
 
     def test_custom_tools_and_custom_outputs_map_to_chat(self):
         for tool_format in ({"type": "text"}, {"type": "grammar", "syntax": "lark", "definition": 'start: "hi"'}):
