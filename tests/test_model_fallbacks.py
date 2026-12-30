@@ -17,12 +17,19 @@ STEPS = (LOCAL, CLOUD, LAST)
 
 def request_for(body):
     raw = json.dumps(body).encode()
+    left = asyncio.Event()
+    messages = [{"type": "http.request", "body": raw, "more_body": False}]
 
     async def receive():
-        return {"type": "http.request", "body": raw, "more_body": False}
+        if messages:
+            return messages.pop()
+        await left.wait()  # as a server does: after the body, only the caller leaving is news
+        return {"type": "http.disconnect"}
 
-    return Request({"type": "http", "method": "POST", "path": "/v1/chat/completions", "query_string": b"",
-                    "headers": [(b"content-length", str(len(raw)).encode()), (b"x-app", b"1")], "state": {"kept": 1}}, receive)
+    request = Request({"type": "http", "method": "POST", "path": "/v1/chat/completions", "query_string": b"",
+                       "headers": [(b"content-length", str(len(raw)).encode()), (b"x-app", b"1")], "state": {"kept": 1}}, receive)
+    request.left = left
+    return request
 
 
 def refused(status, code="down", **headers):
@@ -667,3 +674,28 @@ def test_a_paid_right_goes_by_the_place_in_the_list_not_by_the_order_asked():
     run = Watched({"last": refused(503), "cloud": ok()}, steps=two, body=body)
     run.go()
     assert run.models == ["last", "cloud"] and backups == {"last": True, "cloud": False}
+
+
+def test_a_caller_that_leaves_before_the_answer_begins_stops_the_model_and_no_other_is_asked():
+    closed = []
+
+    async def reads_for_long():
+        try:
+            while True:
+                yield ": still reading\n\n"
+                await asyncio.sleep(0.01)
+        finally:
+            closed.append(True)
+
+    async def leave():
+        run = Run({"local": StreamingResponse(reads_for_long(), media_type="text/event-stream"), "cloud": stream(HELLO)})
+        asking = asyncio.create_task(run.send())
+        await asyncio.sleep(0.05)
+        assert not asking.done() and not closed
+        run.request.left.set()
+        async with asyncio.timeout(2):
+            await asking
+        assert closed == [True]
+        assert [body["model"] for body in run.asked] == ["local"]
+
+    asyncio.run(leave())

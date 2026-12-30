@@ -26,6 +26,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 
 from gateway import receipt_store
+from gateway.backends.llm_execution import RequestDisconnectWatcher
 from gateway.model_routes import carries_route_state
 from gateway.stable_aliases import ModelStep
 
@@ -264,7 +265,7 @@ async def _asked(handler: Handler, attempt: Request, wait: float | None, *, boun
                 return response, _StreamFailure(response.status_code, getattr(response, "refusal_code", None) or error_code(response.body) or f"http_{response.status_code}",
                                                 told=bool(response.body))
             if isinstance(response, StreamingResponse) and not bound:
-                return await _started(response, hold=max(HOLD_SECONDS, wait or 0.0))
+                return await _started(response, attempt, hold=max(HOLD_SECONDS, wait or 0.0))
             return response, None
     except TimeoutError:
         if not limit.expired():
@@ -272,18 +273,42 @@ async def _asked(handler: Handler, attempt: Request, wait: float | None, *, boun
         return Response(status_code=504), _StreamFailure(504, "deadline_exceeded", told=False)
 
 
-async def _started(response: StreamingResponse, *, hold: float) -> tuple[Response, _StreamFailure | None]:
+class _CallerLeft(Exception):
+    pass
+
+
+async def _unless(leaving: asyncio.Task[None], reading: Awaitable[Any]) -> Any:
+    """What ``reading`` gives, or ``_CallerLeft`` as soon as the caller is gone."""
+    read = asyncio.ensure_future(reading)
+    try:
+        await asyncio.wait({leaving, read}, return_when=asyncio.FIRST_COMPLETED)
+        if leaving.done():
+            raise _CallerLeft
+        return read.result()
+    finally:
+        read.cancel()
+
+
+async def _started(response: StreamingResponse, attempt: Request, *, hold: float) -> tuple[Response, _StreamFailure | None]:
     """Hold a stream until its first piece of an answer. Returns the response to send on and, when it failed before
-    that piece, the reason; the held events are then the whole response."""
+    that piece, the reason; the held events are then the whole response. Nobody else listens for the caller meanwhile:
+    the step's own watch ended with its headers, and the server's begins when the response is sent. So a caller that
+    leaves is noticed here, and the step is stopped."""
     pump, held, unread = _Pump(response.body_iterator), [], b""
+    caller = RequestDisconnectWatcher(attempt.receive)
+    leaving = asyncio.create_task(caller.wait())
     failure: _StreamFailure | None = None
     deadline = asyncio.get_running_loop().time() + hold
     try:
         while failure is None:
             try:
                 async with asyncio.timeout_at(deadline):
-                    chunk = await pump.next()
+                    chunk = await _unless(leaving, pump.next())
             except TimeoutError:
+                break
+            except _CallerLeft:
+                failure = _StreamFailure(_HUNG_UP, "cancelled")
+                response = Response(status_code=_HUNG_UP, background=response.background)
                 break
             if chunk is None or isinstance(chunk, Exception):
                 failure = _StreamFailure(502, "empty_answer" if chunk is None else "stream_interrupted", told=False)
@@ -304,8 +329,13 @@ async def _started(response: StreamingResponse, *, hold: float) -> tuple[Respons
         if response.background is not None:
             await response.background()
         raise
+    finally:
+        leaving.cancel()
+        await caller.aclose()  # before the response is sent: from there the server alone reads what the caller does
     if failure is not None:
         await pump.close()
+    if not isinstance(response, StreamingResponse):
+        return response, failure
 
     async def body() -> AsyncIterator[bytes]:
         try:
