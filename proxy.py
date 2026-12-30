@@ -9315,8 +9315,7 @@ def _with_files_read(body: Mapping[str, Any]) -> Mapping[str, Any]:
     newest = max((i for i, message in enumerate(messages) if isinstance(message, Mapping) and message.get("role") == "user"), default=-1)
     if newest in holding:
         raise provider_protocols.RequestError(
-            "files_not_accepted", "This model cannot read files. Send the text of the file, or pick a model whose entry in "
-            "the model list takes files.", param="messages")
+            "files_not_accepted", client_errors.CODE_REASONS["files_not_accepted"], param="messages")
     mark = {"type": "text", "text": "[file not shown: this model cannot read files]"}
     return {**body, "messages": [
         {**message, "content": [mark if is_file(part) else part for part in message["content"]]} if i in holding else message
