@@ -13,9 +13,9 @@ Usage: scripts/test-affected [--github] [--list] [--local] [--base REF] [--e2e] 
   ... --e2e                        also all browser journeys, about 6 minutes on GitHub. A journey does not import the pages
                                    it visits, so nothing shows which ones a change can break.
 
-The change is HEAD against the commit of the recorded test map: the newest release on main that HEAD contains. A push to
-main records that map (.github/workflows/small-change.yml), and this command fetches it by itself. AZIZAM_TEST_MAP names
-another one.
+The change is HEAD against a contained commit with a recorded test map and the fewest changed files. A push to main or
+a recording on a frozen release branch makes that map (.github/workflows/small-change.yml), and this command fetches it
+by itself. AZIZAM_TEST_MAP names another one.
 - Python: scripts/ci/testmap_select.py picks the test files that ran the changed code or read a changed file.
 - Web: types and lint, `vitest run --changed`, plus the test files that read files while they run; all web tests when a file changed that
   imports do not show (styles, settings, or a file outside web/ that a web test names).
@@ -42,6 +42,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -178,38 +179,112 @@ def affected_python_tests(changed: list[str]) -> list[str] | None:
 
 # --- the recorded map ---
 
+def map_runs() -> dict[str, list[int]]:
+    """Find actual maps, not runs of a set of chosen tests."""
+    done = subprocess.run(["gh", "api", "--paginate", "--slurp",
+                           "repos/{owner}/{repo}/actions/artifacts?name=test-map&per_page=100"],
+                          cwd=ROOT, text=True, capture_output=True)
+    if done.returncode:
+        print(f"cannot ask GitHub for a newer test map: {done.stderr.strip()[:200]}")
+        return {}
+    try:
+        pages = json.loads(done.stdout)
+        recorded: dict[str, list[int]] = {}
+        for page in pages:
+            for artifact in page["artifacts"]:
+                run = artifact.get("workflow_run") or {}
+                commit, run_id = run.get("head_sha"), run.get("id")
+                if (artifact["name"] == "test-map" and artifact["expired"] is False
+                        and isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+                        and isinstance(run_id, int)):
+                    recorded.setdefault(commit, []).append(run_id)
+        return recorded
+    except (ValueError, TypeError, KeyError, AttributeError):
+        print("cannot read GitHub's list of test maps")
+        return {}
+
+
+def is_ancestor(commit: str, descendant: str = "HEAD") -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, descendant],
+                          cwd=ROOT, capture_output=True).returncode == 0
+
+
+def recorded_run(run_id: int, commit: str) -> bool:
+    """Check the workflow and its successful completion before using an artifact."""
+    done = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}"],
+                          cwd=ROOT, text=True, capture_output=True)
+    if done.returncode:
+        return False
+    try:
+        run = json.loads(done.stdout)
+        return (run["path"].split("@", 1)[0] == f".github/workflows/{WORKFLOW}"
+                and run["conclusion"] == "success" and run["event"] in ("push", "workflow_dispatch")
+                and run["head_sha"] == commit)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
+def map_matches(path: Path, commit: str) -> bool:
+    try:
+        return testmap_select.load(path)["base"] == commit
+    except (testmap_select.SelectAll, OSError, EOFError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
 def fetched_map() -> Path | None:
-    """The map of the newest commit on main that HEAD contains, from GitHub or from an earlier fetch."""
+    """The map of a commit HEAD contains with the fewest changed files, from GitHub or an earlier fetch."""
     if os.environ.get("AZIZAM_TEST_MAP"):
         path = Path(os.environ["AZIZAM_TEST_MAP"])
         base = testmap_select.load(path)["base"]
-        if subprocess.run(["git", "merge-base", "--is-ancestor", base, "HEAD"], cwd=ROOT, capture_output=True).returncode:
+        if not is_ancestor(base):
             raise SystemExit(f"{path} was recorded at {base[:9]}, which HEAD does not contain")
         return path
-    done = subprocess.run(["gh", "run", "list", "--workflow", WORKFLOW, "--event", "push", "--status", "success",
-                           "--limit", "40", "--json", "databaseId,headSha"], cwd=ROOT, text=True, capture_output=True)
-    runs = json.loads(done.stdout) if done.returncode == 0 else []
-    if done.returncode:
-        print(f"cannot ask GitHub for a newer test map: {done.stderr.strip()[:200]}")
     have = {path.name.removeprefix("test-map-").removesuffix(".json.gz"): path for path in CACHE.glob("test-map-*.json.gz")}
-    recorded = {run["headSha"]: run["databaseId"] for run in reversed(runs)}
-    order = git("rev-list", "--first-parent", "-400", "HEAD").split() + git("rev-list", "-2000", "HEAD").split()
-    for commit in order:
-        if commit in have:
+    recorded = map_runs()
+    order = git("rev-list", "--first-parent", "HEAD").split()
+    rank = {commit: i for i, commit in enumerate(order)}
+    candidates = []
+    for commit in have.keys() | recorded.keys():
+        if not re.fullmatch(r"[0-9a-f]{40}", commit) or not is_ancestor(commit):
+            continue
+        try:
+            candidates.append((len(changed_files(commit)), rank.get(commit, len(order)), commit))
+        except (OSError, subprocess.CalledProcessError):
+            continue
+    for _, _, commit in sorted(candidates):
+        if commit in have and map_matches(have[commit], commit):
             return have[commit]
-        if commit in recorded:
-            target = CACHE / f"test-map-{commit}.json.gz"
+        for run_id in recorded.get(commit, ()):
+            if not recorded_run(run_id, commit):
+                continue
             CACHE.mkdir(parents=True, exist_ok=True)
-            fetch = subprocess.run(["gh", "run", "download", str(recorded[commit]), "--name", "test-map", "--dir",
-                                    str(CACHE / f"fetch-{os.getpid()}")], cwd=ROOT, text=True, capture_output=True)
-            if fetch.returncode:
-                continue  # too old: GitHub has deleted it
-            (CACHE / f"fetch-{os.getpid()}" / "test-map.json.gz").replace(target)
-            (CACHE / f"fetch-{os.getpid()}").rmdir()
-            for old in sorted(have.values(), key=lambda path: path.stat().st_mtime)[:-2]:
-                old.unlink()
+            target = CACHE / f"test-map-{commit}.json.gz"
+            with tempfile.TemporaryDirectory(prefix="fetch-", dir=CACHE) as directory:
+                fetch = subprocess.run(["gh", "run", "download", str(run_id), "--name", "test-map", "--dir",
+                                        directory], cwd=ROOT, text=True, capture_output=True)
+                source = Path(directory) / "test-map.json.gz"
+                # A dispatch can name a different checkout than the branch it runs on.
+                if fetch.returncode or not map_matches(source, commit):
+                    continue
+                source.replace(target)
+            for old in sorted((path for path in have.values() if path != target), key=lambda path: path.stat().st_mtime)[:-2]:
+                old.unlink(missing_ok=True)
             return target
     return None
+
+
+def map_comparison(base: str, path: Path) -> str:
+    first = git("log", "--first-parent", "--format=%H %T", "HEAD").splitlines()
+    text = f"compared with {base[:9]}, whose test map is {path}"
+    if any(line.split()[0] == base for line in first):
+        return text
+    tree = git("rev-parse", f"{base}^{{tree}}").strip()
+    # The earliest first-parent commit containing this map's commit and tree is the released merge.
+    for line in reversed(first):
+        commit, other = line.split()
+        if other == tree and is_ancestor(base, commit):
+            return f"compared with {commit[:9]}, whose test map is {path} (recorded at {base[:9]}, same tree)"
+    return text
 
 
 # --- web tests ---
@@ -337,7 +412,7 @@ def main() -> int:
     if path:
         data = testmap_select.load(path)
         base, entries = data["base"], data["tests"]
-        print(f"compared with {base[:9]}, whose test map is {path}")
+        print(map_comparison(base, path))
     else:
         base = git("merge-base", args.base or "origin/main", "HEAD").strip()
         print(f"compared with {base[:9]}, by static imports: there is no test map for a commit that HEAD contains")

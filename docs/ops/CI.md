@@ -349,7 +349,7 @@ scripts/test-affected --github                # on up to 14 of GitHub's machines
 ```
 
 `--list` only names the tests, each with its reason. Without `--github` the tests run on this computer. The change is
-`HEAD` against the newest commit of `main` that `HEAD` contains and that has a test map.
+`HEAD` against a commit it contains that has a test map and the fewest changed files.
 
 It is a check while working, not a gate. `scripts/ci-local` still runs everything for a release, and only that run covers
 the build, the fresh installation and the client programs.
@@ -378,10 +378,9 @@ kept by hand.
   file that does not parse; a map whose commit is unknown here.
 
 Every push to `main` records a new map on GitHub (`.github/workflows/small-change.yml`, about 15 minutes, no load on this
-machine). `scripts/test-affected` fetches it into `~/.cache/azizam/` when it needs it and keeps the newest few. Until the
-map of a new release is there, the one before it is used: the choice is then larger, not wrong. GitHub keeps a map for 30
-days. To record one by hand for another branch: `gh workflow run small-change.yml --ref BRANCH -f python=record`, then
-`gh run download RUN --name test-map` and `AZIZAM_TEST_MAP=.../test-map.json.gz scripts/test-affected`.
+machine). `scripts/test-affected` fetches it into `~/.cache/azizam/` when it needs it and keeps the newest few. To record a map for a frozen release branch before merging it, run `gh workflow run small-change.yml --ref train/N`.
+The map is found automatically after a merge with the same tree, and the comparison names both commits. If the new map
+is not there yet, the older map is still used; GitHub keeps each map for 30 days.
 
 Without any map the command falls back to static imports, which select most Python files for most gateway changes.
 

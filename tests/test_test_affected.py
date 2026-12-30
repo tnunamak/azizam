@@ -187,3 +187,109 @@ def test_local_web_selection_does_not_rely_on_vitest_to_find_new_files(command, 
     monkeypatch.setattr(command.sys, "argv", ["test-affected", "--local", "--list", "--base", "main"])
     assert command.main() == 0
     assert "web: all; web code changed in the working tree" in capsys.readouterr().out
+
+@pytest.fixture
+def map_history(command, worktree, monkeypatch):
+    """A frozen train commit merged without a fast-forward, followed by a correction."""
+    git = command.git
+    base = git("rev-parse", "HEAD").strip()
+    git("update-ref", "refs/remotes/origin/main", base)
+    git("checkout", "-q", "-b", "train/1")
+    (worktree / "gateway" / "people.py").write_text("A = 2\n")
+    (worktree / "docs" / "notes.md").write_text("release\n")
+    git("commit", "-qam", "freeze")
+    frozen = git("rev-parse", "HEAD").strip()
+    git("checkout", "-q", "main")
+    git("merge", "-q", "--no-ff", "train/1", "-m", "release")
+    live = git("rev-parse", "HEAD").strip()
+    assert git("rev-parse", f"{live}^{{tree}}") == git("rev-parse", f"{frozen}^{{tree}}")
+    (worktree / "gateway" / "people.py").write_text("A = 3\n")
+    git("commit", "-qam", "correction")
+    monkeypatch.delenv("AZIZAM_TEST_MAP", raising=False)
+    monkeypatch.setattr(command, "CACHE", worktree / "cache")
+    return base, frozen, live
+
+
+@pytest.fixture
+def fake_gh(command, monkeypatch, worktree):
+    """Only a map artifact can be downloaded; a call for any other run fails the test."""
+    runs, artifacts, downloaded = {}, [], []
+    real_run = subprocess.run
+
+    def record(run_id, commit, event="workflow_dispatch", artifact=True, recorded=None):
+        runs[run_id] = {"path": ".github/workflows/small-change.yml", "conclusion": "success",
+                        "event": event, "head_sha": commit, "map_base": recorded or commit}
+        if artifact:
+            artifacts.append({"name": "test-map", "expired": False,
+                              "workflow_run": {"id": run_id, "head_sha": commit}})
+
+    def run(args, **kwargs):
+        if args[0] != "gh":
+            return real_run(args, **kwargs)
+        if args[1] == "api" and "/actions/artifacts?" in args[-1]:
+            body = [{"artifacts": artifacts}]
+        elif args[1] == "api" and "/actions/runs/" in args[-1]:
+            body = runs[int(args[-1].rsplit("/", 1)[1])]
+        elif args[1:3] == ["run", "list"]:
+            body = [{"databaseId": key, "headSha": value["head_sha"]} for key, value in runs.items()
+                    if value["event"] == "push"]
+        elif args[1:3] == ["run", "download"]:
+            run_id = int(args[3])
+            downloaded.append(run_id)
+            assert any(row["workflow_run"]["id"] == run_id for row in artifacts)
+            directory = Path(args[args.index("--dir") + 1])
+            directory.mkdir(parents=True, exist_ok=True)
+            command.testmap_select.save(directory / "test-map.json.gz", runs[run_id]["map_base"], {})
+            body = ""
+        else:
+            pytest.fail(f"unexpected gh call: {args}")
+        return subprocess.CompletedProcess(args, 0, json.dumps(body), "")
+
+    monkeypatch.setattr(command.subprocess, "run", run)
+    return record, downloaded
+
+
+def test_frozen_dispatch_map_names_the_live_merge(command, map_history, fake_gh, monkeypatch, capsys):
+    _, frozen, live = map_history
+    record, downloads = fake_gh
+    record(1, frozen)
+    for run_id in range(2, 42):
+        record(run_id, frozen, artifact=False)
+    monkeypatch.setattr(command.sys, "argv", ["test-affected", "--list"])
+    assert command.main() == 0
+    message = capsys.readouterr().out
+    assert f"compared with {live[:9]}, whose test map is" in message
+    assert f"recorded at {frozen[:9]}, same tree" in message
+    assert downloads == [1]
+
+
+def test_the_map_with_the_fewest_changed_files_wins(command, map_history, fake_gh):
+    base, frozen, _ = map_history
+    record, downloads = fake_gh
+    record(1, base, event="push")
+    record(2, frozen)
+    assert len(command.changed_files(frozen)) < len(command.changed_files(base))
+    assert command.fetched_map().name == f"test-map-{frozen}.json.gz"
+    assert downloads == [2]
+
+
+def test_dispatch_without_map_is_not_downloaded(command, map_history, fake_gh):
+    _, frozen, _ = map_history
+    record, downloads = fake_gh
+    record(1, frozen, artifact=False)
+    assert command.fetched_map() is None
+    assert downloads == []
+
+
+def test_dispatch_with_another_checkout_is_not_used(command, map_history, fake_gh):
+    base, frozen, _ = map_history
+    record, downloads = fake_gh
+    record(1, base, event="push")
+    record(2, frozen, recorded="a" * 40)
+    assert command.fetched_map().name == f"test-map-{base}.json.gz"
+    assert downloads == [2, 1]
+
+
+def test_no_map_leaves_the_existing_fallback(command, map_history, fake_gh):
+    assert command.fetched_map() is None
+    assert fake_gh[1] == []

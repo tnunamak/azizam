@@ -22,7 +22,8 @@ const engines = [
 ];
 const names = new Map(engines.map((item) => [item.id, item.name]));
 const training = { id: "training", name: "Reserved for training", engines: ["a", "b"], reason: "Training a voice" };
-const started_at = Math.floor(Date.now() / 1000) - 600;
+const today = new Date(2026, 11, 29, 12);
+const started_at = Math.floor(today.getTime() / 1000) - 600;
 const running = (over: Partial<RunningMode> = {}): RunningMode => ({
   id: "training",
   name: "Reserved for training",
@@ -51,10 +52,15 @@ function mount(first: EngineModes | Error) {
 
 beforeEach(() => {
   viewer.role = "owner";
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(today);
   // Radix Checkbox measures itself; jsdom has no ResizeObserver.
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 it("turns a mode on with one press and then shows what each engine is doing", async () => {
   const user = userEvent.setup();
@@ -65,7 +71,7 @@ it("turns a mode on with one press and then shows what each engine is doing", as
   const panel = await screen.findByRole("region", { name: "Reserved for training is on" });
   const rows = within(within(panel).getByRole("list", { name: "Engines kept off" })).getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent("Local chatFinishing 2 requests");
-  expect(rows[1]).toHaveTextContent(/VoicesOff since \d+:\d\d (AM|PM)/);
+  expect(rows[1]).toHaveTextContent("VoicesOff since 11:50 AM");
   expect(panel).toHaveTextContent("Training a voice.");
   expect(screen.queryByRole("button", { name: "Turn on Reserved for training" })).toBeNull();
 });
