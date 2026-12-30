@@ -211,10 +211,20 @@ class ResponsesTranslatorTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, "unsupported_operation" if part.get("file_id") else "files_not_accepted")
 
     def test_a_file_id_in_the_chat_spelling_stays_with_its_account(self):
+        for kind in ("input_file", "file"):
+            with self.subTest(kind=kind), self.assertRaises(rt.ResponsesTranslationError) as raised:
+                rt.to_chat_completions({"input": [{"role": "user", "content": [
+                    {"type": kind, "file": {"file_id": "file_test"}}]}]})
+            self.assertEqual(raised.exception.code, "unsupported_operation")
+
+    def test_a_file_in_the_chat_spelling_is_never_left_out_without_a_word(self):
+        file = {"type": "file", "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,AA=="}}
+        asked = {"role": "user", "content": [{"type": "input_text", "text": "read"}, file]}
         with self.assertRaises(rt.ResponsesTranslationError) as raised:
-            rt.to_chat_completions({"input": [{"role": "user", "content": [
-                {"type": "input_file", "file": {"file_id": "file_test"}}]}]})
-        self.assertEqual(raised.exception.code, "unsupported_operation")
+            rt.to_chat_completions({"input": [asked]})
+        self.assertEqual((raised.exception.code, raised.exception.param), ("files_not_accepted", "input[0].content[1]"))
+        messages = rt.to_chat_completions({"input": [asked, {"role": "user", "content": "and now?"}]})["messages"]
+        self.assertEqual(messages[0]["content"], "read" + rt.UNREAD_FILE_MARK)
 
     def test_another_fault_beside_a_file_keeps_its_own_code(self):
         file = {"role": "user", "content": [{"type": "input_file", "file_data": "data:application/pdf;base64,AA=="}]}

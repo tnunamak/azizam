@@ -140,9 +140,18 @@ def _coerce_content_to_text(content: Any) -> str:
     return str(content)
 
 
+def _is_file(part: Any) -> bool:
+    """A file part, also in the Chat spelling, which apps that convert their chats send on this form."""
+    if not isinstance(part, dict):
+        return False
+    held = part.get("file")
+    return part.get("type") == "input_file" or (
+        part.get("type") == "file" and isinstance(held, dict) and bool(held.get("file_data") or held.get("file_id")))
+
+
 def _is_sent_file(part: Any) -> bool:
     """A file whose bytes or address are in the request. A file id is not one: it belongs to one account."""
-    if not isinstance(part, dict) or part.get("type") != "input_file" or part.get("file_id"):
+    if not _is_file(part) or part.get("file_id"):
         return False
     held = part.get("file")
     return not (isinstance(held, dict) and held.get("file_id"))
@@ -196,7 +205,7 @@ def _content_to_chat_content(content: Any, *, param: str = "input") -> Any:
             raise ResponsesTranslationError(
                 client_errors.CODE_REASONS["files_not_accepted"], code="files_not_accepted", param=f"{param}[{index}]",
             )
-        if t == "input_file" or (t in ("input_image", "image_url", "image") and c.get("file_id")):
+        if _is_file(c) or (t in ("input_image", "image_url", "image") and c.get("file_id")):
             raise ResponsesTranslationError(
                 "Azizam cannot resolve file attachments. Use an image URL or data URL for images.",
                 code="unsupported_operation",
