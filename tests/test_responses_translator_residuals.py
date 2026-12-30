@@ -17,7 +17,7 @@ class ResponsesTranslatorResidualTests(unittest.TestCase):
                                       "output": [{"type": "input_text", "text": "ok"}, part]}]}
                 with self.assertRaises(rt.ResponsesTranslationError) as raised:
                     rt.to_chat_completions(request)
-                self.assertEqual(raised.exception.code, "unsupported_operation")
+                self.assertEqual(raised.exception.code, "unsupported_operation" if part.get("file_id") else "files_not_accepted")
                 self.assertEqual(raised.exception.param, "input[0].output[1]")
         output = [{"type": "input_text", "text": "ok"}, {"result": 42}]
         translated = rt.to_chat_completions({"input": [

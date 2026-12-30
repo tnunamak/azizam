@@ -198,3 +198,12 @@ def test_the_plan_share_is_read_from_the_plan_behind_the_model(monkeypatch):
     assert asyncio.run(proxy._plan_use_percent(request, "nobody")) is None
     rows[1]["usage"] = None
     assert asyncio.run(proxy._plan_use_percent(request, "logical-test")) is None
+
+
+def test_a_file_on_the_responses_form_is_refused_with_the_code_that_a_list_goes_on_after(router):
+    """Both models here are local, so the last one says why. The engine would leave the file out and answer without it."""
+    file = {"type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,JVBE"}
+    response, text = send("/v1/responses", input=[{"role": "user", "content": [file]}])
+    assert (response.status_code, json.loads(text)["error"]["code"]) == (400, "files_not_accepted")
+    assert router.models == []
+    assert model_fallbacks.moves_on(400, "files_not_accepted", first=True)

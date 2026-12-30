@@ -9316,7 +9316,7 @@ def _with_files_read(body: Mapping[str, Any]) -> Mapping[str, Any]:
     if newest in holding:
         raise provider_protocols.RequestError(
             "files_not_accepted", client_errors.CODE_REASONS["files_not_accepted"], param="messages")
-    mark = {"type": "text", "text": "[file not shown: this model cannot read files]"}
+    mark = {"type": "text", "text": responses_translator.UNREAD_FILE_MARK}
     return {**body, "messages": [
         {**message, "content": [mark if is_file(part) else part for part in message["content"]]} if i in holding else message
         for i, message in enumerate(messages)]}

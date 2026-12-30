@@ -100,6 +100,8 @@ class ResponsesTranslationError(Exception):
 
 
 UPSTREAM_UNREADABLE = "The upstream's reply could not be read."
+# What a model that cannot read files sees in the place of a file from earlier in the chat.
+UNREAD_FILE_MARK = "[file not shown: this model cannot read files]"
 
 
 def new_response_id() -> str:
@@ -138,6 +140,34 @@ def _coerce_content_to_text(content: Any) -> str:
     return str(content)
 
 
+def _is_sent_file(part: Any) -> bool:
+    """A file whose bytes or address are in the request. A file id is not one: it belongs to one account."""
+    if not isinstance(part, dict) or part.get("type") != "input_file" or part.get("file_id"):
+        return False
+    held = part.get("file")
+    return not (isinstance(held, dict) and held.get("file_id"))
+
+
+def _with_earlier_files_marked(items: list) -> list:
+    """A file from before the newest user message becomes a mark, so a chat that moved to a local model can go on."""
+    newest = max((i for i, item in enumerate(items) if isinstance(item, str)
+                  or (isinstance(item, dict) and item.get("type") in (None, "message") and item.get("role") == "user")), default=0)
+
+    def marked(item: Any) -> Any:
+        if not isinstance(item, dict):
+            return item
+        changed = {}
+        for field in ("content", "output"):
+            held = item.get(field)
+            parts = [held] if isinstance(held, dict) else held
+            if isinstance(parts, list) and any(map(_is_sent_file, parts)):
+                changed[field] = [{"type": "input_text", "text": UNREAD_FILE_MARK} if _is_sent_file(part) else part
+                                  for part in parts]
+        return {**item, **changed} if changed else item
+
+    return [marked(item) if i < newest else item for i, item in enumerate(items)]
+
+
 def _content_to_chat_content(content: Any, *, param: str = "input") -> Any:
     """Map Responses message content to Chat Completions content.
 
@@ -162,6 +192,10 @@ def _content_to_chat_content(content: Any, *, param: str = "input") -> Any:
                 parts.append({"type": "text", "text": text})
             continue
         t = c.get("type")
+        if _is_sent_file(c):
+            raise ResponsesTranslationError(
+                client_errors.CODE_REASONS["files_not_accepted"], code="files_not_accepted", param=f"{param}[{index}]",
+            )
         if t == "input_file" or (t in ("input_image", "image_url", "image") and c.get("file_id")):
             raise ResponsesTranslationError(
                 "Azizam cannot resolve file attachments. Use an image URL or data URL for images.",
@@ -332,7 +366,7 @@ def _input_to_messages(input_value: Any) -> list[dict]:
     if isinstance(input_value, list):
         messages: list[dict] = []
         seen_ids: set[str] = set()
-        for index, item in enumerate(input_value):
+        for index, item in enumerate(_with_earlier_files_marked(input_value)):
             if isinstance(item, dict) and "id" in item:
                 item_id = item["id"]
                 if not isinstance(item_id, str) or not item_id or item_id in seen_ids:
