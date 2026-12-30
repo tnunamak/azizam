@@ -550,7 +550,7 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                     # Local incompatibility never permits dropping fields; only
                     # a later protocol that accepts the original request may run.
                     safe = error.code in {"route_fields_unsupported", "route_capability_unsupported", "route_protocol_unsupported",
-                                          "unsupported_reasoning_effort", "paid_option_unsupported", "plan_unsupported_parameter",
+                                          "unsupported_reasoning_effort", "paid_option_unsupported", "plan_unsupported_parameter", "files_not_accepted",
                                           "plan_store_unsupported", "plan_system_message_unsupported", "plan_unsupported_reasoning_effort"}
                     if error.param == "reasoning":
                         safe = False

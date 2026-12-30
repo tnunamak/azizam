@@ -19,6 +19,8 @@ from gateway import transport_budgets
 
 MAX_BODY_BYTES = transport_budgets.section("mcp_park")["max_body_bytes"]   # registry/transport_budgets.yml
 _PREFIX = "mcp__caller__"
+# In place of a file in a tool result: its bytes as text would fill the conversation and tell the model nothing.
+FILE_MARK = "[file not shown: this model reads files only in user messages]"
 
 
 def _canonical(value: Any) -> str:
@@ -38,6 +40,8 @@ def _result(content: Any, is_error: bool = False) -> dict:
                 parts.append({"type": "image", "data": match[2], "mimeType": match[1]})
             else:
                 parts.append({"type": "text", "text": _canonical(part)})
+        elif isinstance(part, dict) and part.get("type") in ("file", "input_file"):
+            parts.append({"type": "text", "text": FILE_MARK})
         else:
             parts.append({"type": "text", "text": part if isinstance(part, str) else _canonical(part)})
     return {"content": parts, "isError": is_error}

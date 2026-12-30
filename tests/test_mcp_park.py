@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 
+from gateway.protocols import mcp_park
 from gateway.protocols.mcp_park import MAX_BODY_BYTES, ParkServer
 
 pytest_plugins = ["anyio.pytest_plugin"]
@@ -265,3 +266,10 @@ async def test_process_server_registers_concurrently_and_restarts():
             assert response.status_code == 200
     finally:
         await mcp_park.close()
+
+
+def test_a_file_in_a_result_is_named_and_its_bytes_are_left_out():
+    for part in ({"type": "file", "file": {"file_data": "data:application/pdf;base64,JVBE"}},
+                 {"type": "input_file", "file_data": "data:application/pdf;base64,JVBE"}):
+        assert mcp_park._result([part, {"type": "text", "text": "a"}])["content"] == [
+            {"type": "text", "text": mcp_park.FILE_MARK}, {"type": "text", "text": "a"}]

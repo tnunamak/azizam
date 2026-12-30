@@ -335,8 +335,26 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
         text_only = {"type": "document", "source": {"type": "content", "content": [{"type": "text", "text": "only"}]}}
         self.assertEqual(self._tool_message({"content": [text_only]})["content"], "only")
 
-    def test_a_pdf_url_or_file_document_is_still_refused_with_its_path(self) -> None:
-        for source in ({"type": "base64", "media_type": "application/pdf", "data": "JVBE"},
+    def test_a_pdf_in_a_user_message_becomes_a_file_part(self) -> None:
+        pdf = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBE"}}
+        part = {"type": "file", "file": {"filename": "document.pdf", "file_data": "data:application/pdf;base64,JVBE"}}
+        self.assertEqual(self._user_message([pdf, {"type": "text", "text": "read"}])["content"],
+                         [part, {"type": "text", "text": "read"}])
+        named = {"type": "file", "file": {**part["file"], "filename": "Bill.pdf"}}
+        self.assertEqual(self._user_message([{**pdf, "title": "Bill"}])["content"],
+                         [{"type": "text", "text": "Title: Bill"}, named])
+        for data in ("", None):
+            with self.assertRaises(anthro.AnthropicTranslationError):
+                self._user_message([{**pdf, "source": {**pdf["source"], "data": data}}])
+        with self.assertRaises(anthro.AnthropicTranslationError) as caught:
+            self._tool_message({"content": [pdf]})
+        self.assertIn("'document' at messages[2].content[0].content[0]", str(caught.exception))
+        big = {**pdf, "source": {**pdf["source"], "data": "A" * 700_000}}
+        tokens = anthro.estimate_count_tokens({"model": "m", "messages": [{"role": "user", "content": [big]}]})["input_tokens"]
+        self.assertTrue(10_000 < tokens < 20_000, tokens)
+
+    def test_a_url_or_file_document_is_still_refused_with_its_path(self) -> None:
+        for source in ({"type": "base64", "media_type": "text/csv", "data": "YSxi"},
                        {"type": "url", "url": "https://example.test/a.pdf"}, {"type": "file", "file_id": "f1"}):
             with self.subTest(source=source["type"]):
                 with self.assertRaises(anthro.AnthropicTranslationError) as caught:

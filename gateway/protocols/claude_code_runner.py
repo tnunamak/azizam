@@ -231,6 +231,14 @@ _SCHEMA_TOOL = "StructuredOutput"
 _MAX_SCHEMA_BYTES = 100_000  # it travels as one command-line value, which Linux ends at 128 KiB
 
 
+def _is_json(text: Any) -> bool:
+    try:
+        json.loads(text)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def _answer_schema(fmt: Any, *, param: str) -> str | None:
     """The JSON schema the answer must follow, as text; None for a text answer. Both request forms name it alike."""
     kind = fmt.get("type") if isinstance(fmt, Mapping) else None
@@ -570,7 +578,7 @@ def _result_replay_fragments(text: str) -> list[str | tuple[str, dict[str, Any] 
     is_list = isinstance(content, list)
     parts = content if is_list else [content]
     fragments: list[str | tuple[str, dict[str, Any] | None]] = ["[" + json.dumps(call_id, sort_keys=True) + ", " + ("[" if is_list else "")]
-    pictures = 0
+    pictures = files = 0
     for i, part in enumerate(parts):
         if i:
             fragments.append(", ")
@@ -586,11 +594,14 @@ def _result_replay_fragments(text: str) -> list[str | tuple[str, dict[str, Any] 
             # A very long data URL is already too large to replay; do not decode it.
             block = _replay_picture(image_part) if len(url) <= _MAX_ONE_REPLAY_IMAGE_BYTES + 128 else None
             fragments.append((f"picture {pictures}", block))
+        elif isinstance(part, dict) and part.get("type") in _FILE_PARTS:
+            files += 1
+            fragments.append(json.dumps(mcp_park.FILE_MARK))
         else:
             fragments.append(json.dumps(part, sort_keys=True))
     fragments.append("]]" if is_list else "]")
     # Plain addresses, non-image data, and even formatting stay byte-for-byte as before.
-    return fragments if pictures else [text]
+    return fragments if pictures or files else [text]
 
 
 def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
@@ -1052,13 +1063,16 @@ class _Run:
             with os.fdopen(fd, "w", encoding="utf-8") as handle_file:
                 handle_file.write(plan.system)
             lockdown = list(_LOCKDOWN_FLAGS)
+            if self._payload.get("tools") or self._payload.get("schema"):
+                # "Deny every tool by name" would also deny the caller's tools and the binary's own answer tool. No built-in
+                # tool is on (--tools ""), and the first event must name exactly the tools expected here.
+                del lockdown[2:4]
             if self._payload.get("tools"):
                 self._park = await mcp_park.register(self._payload["tools"])
                 self._config_file = prompt_dir / f"mcp-{uuid.uuid4().hex}.json"
                 fd = os.open(self._config_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "w") as config:
                     json.dump(self._park.mcp_config(self._park_ttl_ms()), config)
-                del lockdown[2:4]
                 lockdown += ["--mcp-config", str(self._config_file), "--allowedTools", "mcp__caller__*"]
             if self._payload.get("schema"):
                 lockdown += ["--json-schema", self._payload["schema"]]
@@ -1229,6 +1243,10 @@ class _Run:
                         yield "pictures_refused"
                         return
                     yield self._failed(code, usage)
+                    return
+                if self._payload.get("schema") and not _is_json(event.get("result")):
+                    # The model answered in words. The caller asked for JSON: words must not pass for it.
+                    yield self._failed("runner_exited", usage)
                     return
                 pieces = self._delta(event["result"]) if not self._text and isinstance(event.get("result"), str) \
                     and event["result"] else []

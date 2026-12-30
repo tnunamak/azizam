@@ -107,3 +107,19 @@ async def test_a_local_model_that_always_thinks_says_so_and_the_next_backup_mode
     assert (response.status_code, error["code"], error["message"]) == (
         400, "unsupported_reasoning_effort", "This model cannot turn reasoning off.")
     assert model_fallbacks.moves_on(response.status_code, model_fallbacks.error_code(response.body), first=True)
+
+
+@async_test
+async def test_a_local_member_of_a_group_refuses_a_file_and_is_never_asked(harness, monkeypatch, tmp_path) -> None:
+    from gateway import model_fallbacks
+
+    async def local(*_a, **_kw):
+        raise AssertionError("the engine would leave the file out and answer without it")
+
+    monkeypatch.setattr(proxy, "_forward_litellm_proxy_request", local)
+    monkeypatch.setattr(proxy, "_target_activation", lambda context: "existing_only")
+    file = {"type": "file", "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,JVBE"}}
+    _, response = await _route(harness, monkeypatch, tmp_path, surface="chat", services=LOCAL,
+                               body={"model": "lg", "messages": [{"role": "user", "content": [file]}]})
+    assert (response.status_code, json.loads(response.body)["error"]["code"]) == (400, "files_not_accepted")
+    assert model_fallbacks.moves_on(400, model_fallbacks.error_code(response.body), first=True)

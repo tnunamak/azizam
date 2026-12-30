@@ -680,6 +680,21 @@ def test_an_answer_follows_the_schema_that_the_app_sent(env, surface):
     assert json.loads(text) == {"answer": "echo: hi"}  # the JSON alone, without the words that came before it
     argv = runs(env)[0]["argv"]
     assert json.loads(argv[argv.index("--json-schema") + 1]) == schema
+    # With every tool denied by name the real binary (2.1.358) denies its own answer tool and answers in words.
+    assert "--disallowedTools" not in argv and argv[argv.index("--tools") + 1] == ""
+
+
+def test_words_are_not_passed_on_as_the_json_that_was_asked_for(env):
+    connect(env)
+    (env.tmp / "bin" / "claude").write_text(f"""#!{sys.executable}
+import json, sys
+sys.stdin.readline()
+print(json.dumps({{"type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [], "apiKeySource": "none"}}))
+print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": "I cannot.", "usage": {{}}}}))
+""")
+    response = run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}],
+                                  "response_format": {"type": "json_object"}}))
+    assert response.status_code == 502 and "I cannot." not in response.body.decode()
 
 
 @pytest.mark.parametrize("fmt", [{"type": "grammar"}, {"type": "json_schema"}, {"type": "json_schema", "json_schema": {
@@ -1595,3 +1610,11 @@ def test_a_wrong_usage_read_row_is_refused_at_load(change):
     runner = {**KIND.row["runner"], "usage_read": {**KIND.row["runner"]["usage_read"], **change}}
     with pytest.raises(ValueError, match="usage_read"):
         claude_code_runner.RUNNER.validate({**KIND.row, "runner": runner}, source="test")
+
+
+def test_a_file_in_an_old_tool_result_is_a_mark_and_not_its_bytes():
+    for part in ({"type": "file", "file": {"file_data": "data:application/pdf;base64,JVBE"}},
+                 {"type": "input_file", "file_data": "data:application/pdf;base64,JVBE"}):
+        said = "".join(claude_code_runner._result_replay_fragments(json.dumps(["c1", [part, {"type": "text", "text": "a"}]])))
+        assert "file not shown" in said and "JVBE" not in said
+        assert json.loads(said)[0] == "c1" and json.loads(said)[1][1] == {"type": "text", "text": "a"}
