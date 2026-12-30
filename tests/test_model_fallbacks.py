@@ -2,6 +2,7 @@
 import asyncio
 import gc
 import json
+import time
 
 import pytest
 from starlette.requests import Request
@@ -699,3 +700,32 @@ def test_a_caller_that_leaves_before_the_answer_begins_stops_the_model_and_no_ot
         assert [body["model"] for body in run.asked] == ["local"]
 
     asyncio.run(leave())
+
+
+def test_a_piece_that_comes_as_the_hold_ends_is_not_lost():
+    """The hold may end in any step of the loop, also after the piece was taken and before it was looked at. Slow steps
+    around the end of the hold, as on a busy machine, reach each of them."""
+    async def answer(arrives):
+        loop = asyncio.get_running_loop()
+        busy_until = loop.time() + 0.02
+
+        def busy():
+            time.sleep(0.0005)
+            if loop.time() < busy_until:
+                loop.call_soon(busy)
+
+        async def late():
+            yield 'data: {"choices": [{"index": 0, "delta": {"role": "assistant"}}]}\n\n'
+            await asyncio.sleep(arrives)
+            for word in ("one", "two"):
+                yield 'data: {"choices": [{"index": 0, "delta": {"content": "%s"}}]}\n\n' % word
+
+        loop.call_soon(busy)
+        response, failure = await model_fallbacks._started(
+            StreamingResponse(late(), media_type="text/event-stream"), request_for({}), hold=0.01)
+        assert failure is None
+        return "".join([part.decode() async for part in response.body_iterator])
+
+    for step in range(80):
+        said = asyncio.run(answer(0.006 + step * 0.00005))
+        assert '"one"' in said and '"two"' in said, f"a piece was lost when it came after {0.006 + step * 0.00005:.5f} s"

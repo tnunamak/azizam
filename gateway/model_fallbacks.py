@@ -273,40 +273,34 @@ async def _asked(handler: Handler, attempt: Request, wait: float | None, *, boun
         return Response(status_code=504), _StreamFailure(504, "deadline_exceeded", told=False)
 
 
-class _CallerLeft(Exception):
-    pass
-
-
-async def _unless(leaving: asyncio.Task[None], reading: Awaitable[Any]) -> Any:
-    """What ``reading`` gives, or ``_CallerLeft`` as soon as the caller is gone."""
-    read = asyncio.ensure_future(reading)
-    try:
-        await asyncio.wait({leaving, read}, return_when=asyncio.FIRST_COMPLETED)
-        if leaving.done():
-            raise _CallerLeft
-        return read.result()
-    finally:
-        read.cancel()
-
-
 async def _started(response: StreamingResponse, attempt: Request, *, hold: float) -> tuple[Response, _StreamFailure | None]:
     """Hold a stream until its first piece of an answer. Returns the response to send on and, when it failed before
     that piece, the reason; the held events are then the whole response. Nobody else listens for the caller meanwhile:
     the step's own watch ended with its headers, and the server's begins when the response is sent. So a caller that
     leaves is noticed here, and the step is stopped."""
     pump, held, unread = _Pump(response.body_iterator), [], b""
-    caller = RequestDisconnectWatcher(attempt.receive)
-    leaving = asyncio.create_task(caller.wait())
     failure: _StreamFailure | None = None
-    deadline = asyncio.get_running_loop().time() + hold
+    loop = asyncio.get_running_loop()
+    deadline, limit = loop.time() + hold, None
+    caller = RequestDisconnectWatcher(attempt.receive)
+
+    def left(_: asyncio.Task[None]) -> None:
+        """End the wait for the next chunk now. The chunk is awaited directly, so that ending the wait never loses one."""
+        nonlocal deadline
+        deadline = min(deadline, loop.time())
+        if limit is not None and not limit.expired():
+            limit.reschedule(deadline)
+
+    leaving = asyncio.create_task(caller.wait())
+    leaving.add_done_callback(left)
     try:
         while failure is None:
             try:
-                async with asyncio.timeout_at(deadline):
-                    chunk = await _unless(leaving, pump.next())
+                async with asyncio.timeout_at(deadline) as limit:
+                    chunk = await pump.next()
             except TimeoutError:
-                break
-            except _CallerLeft:
+                if not caller.disconnected:
+                    break
                 failure = _StreamFailure(_HUNG_UP, "cancelled")
                 response = Response(status_code=_HUNG_UP, background=response.background)
                 break
@@ -330,6 +324,7 @@ async def _started(response: StreamingResponse, attempt: Request, *, hold: float
             await response.background()
         raise
     finally:
+        leaving.remove_done_callback(left)
         leaving.cancel()
         await caller.aclose()  # before the response is sent: from there the server alone reads what the caller does
     if failure is not None:
