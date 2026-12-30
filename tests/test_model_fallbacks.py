@@ -729,3 +729,27 @@ def test_a_piece_that_comes_as_the_hold_ends_is_not_lost():
     for step in range(80):
         said = asyncio.run(answer(0.006 + step * 0.00005))
         assert '"one"' in said and '"two"' in said, f"a piece was lost when it came after {0.006 + step * 0.00005:.5f} s"
+
+
+@pytest.mark.parametrize("last", ['{"error": {"message": "died", "code": 500}}', '{"choices": [{"index": 0, "delta": {"content": "hi"}}]}'],
+                         ids=["the model fails", "the answer begins"])
+def test_no_other_model_is_asked_when_the_caller_leaves_as_the_hold_ends(last):
+    async def leave(steps):
+        faults = []
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: faults.append(context))
+
+        async def ends():
+            yield ": still reading\n\n"
+            await asyncio.sleep(0.01)
+            run.request.left.set()
+            for _ in range(steps):
+                await asyncio.sleep(0)
+            yield f"data: {last}\n\n"
+
+        run = Run({"local": StreamingResponse(ends(), media_type="text/event-stream"), "cloud": stream(HELLO)}, caller=f"{last} {steps}")
+        async with asyncio.timeout(2):
+            response, _ = await run.send()
+        assert (response.status_code, run.models, faults) == (499, ["local"], []), steps
+
+    for steps in range(7):  # the two come in the same step of the loop, or the caller's leaving a little earlier
+        asyncio.run(leave(steps))

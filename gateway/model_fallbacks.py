@@ -299,10 +299,6 @@ async def _started(response: StreamingResponse, attempt: Request, *, hold: float
                 async with asyncio.timeout_at(deadline) as limit:
                     chunk = await pump.next()
             except TimeoutError:
-                if not caller.disconnected:
-                    break
-                failure = _StreamFailure(_HUNG_UP, "cancelled")
-                response = Response(status_code=_HUNG_UP, background=response.background)
                 break
             if chunk is None or isinstance(chunk, Exception):
                 failure = _StreamFailure(502, "empty_answer" if chunk is None else "stream_interrupted", told=False)
@@ -318,13 +314,17 @@ async def _started(response: StreamingResponse, attempt: Request, *, hold: float
                 failure = said
             elif said == "answer" or sum(map(len, held)) > _HOLD_BYTES:
                 break
+        if caller.disconnected:  # whatever else ended the hold: nobody is there for this answer or for another model's
+            failure = _StreamFailure(_HUNG_UP, "cancelled")
+            response = Response(status_code=_HUNG_UP, background=response.background)
     except BaseException:
+        limit = None  # a time limit that has ended cannot be moved; ``left`` may still be on its way
         await pump.close()
         if response.background is not None:
             await response.background()
         raise
     finally:
-        leaving.remove_done_callback(left)
+        limit = None
         leaving.cancel()
         await caller.aclose()  # before the response is sent: from there the server alone reads what the caller does
     if failure is not None:
