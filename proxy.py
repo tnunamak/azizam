@@ -34711,7 +34711,13 @@ async def _drain_streaming_upstream_error(
         error = payload.get("error")
         if isinstance(error, Mapping) and error.get("code") == "resource_admission_denied":
             upstream.extensions["resource_admission"] = dict(payload)
+        upstream.extensions["refusal_code"] = _reply_code(payload)
     return _upstream_reply_message(payload, upstream.status_code)
+
+
+def _reply_code(payload: Any) -> str | None:
+    """The code of a chat reply that failed, for a list of backup models: the Messages and Ollama forms do not show it."""
+    return model_fallbacks.error_code(json.dumps(payload).encode()) if isinstance(payload, Mapping) else None
 
 
 def _upstream_reply_message(payload: Any, status_code: int) -> str:
@@ -34981,6 +34987,7 @@ def _anthropic_error_response(
     error_type: str | None = None,
     headers: Mapping[str, str] | None = None,
     model: str | None = None,
+    code: str | None = None,
 ) -> Response:
     """Anthropic-shaped error. The type follows the status unless given.
 
@@ -34991,7 +34998,7 @@ def _anthropic_error_response(
         status_code = 404
         error_type = "not_found_error"
         message = f"model: {model}"
-    return _json_error_response(
+    response = _json_error_response(
         {
             "type": "error",
             "error": {
@@ -35002,6 +35009,8 @@ def _anthropic_error_response(
         status_code=status_code,
         headers={"request-id": f"req_{uuid.uuid4().hex}", **(headers or {})},
     )
+    response.refusal_code = code  # read by a list of backup models, not sent
+    return response
 
 
 def _anthropic_auth_error(response: Response) -> Response:
@@ -35018,12 +35027,15 @@ def _ollama_model_not_found(model: str) -> str:
 
 def _ollama_error_response(
     message: str, *, status_code: int = 400, headers: Mapping[str, str] | None = None, model: str | None = None,
+    code: str | None = None,
 ) -> Response:
     if model and status_code in (400, 404) and message == client_errors.MODEL_NOT_FOUND:
         # Ollama answers an unknown model with 404 and this wording (the caller's own model name).
         status_code = 404
         message = _ollama_model_not_found(model)
-    return _json_error_response({"error": message}, status_code=status_code, headers=headers)
+    response = _json_error_response({"error": message}, status_code=status_code, headers=headers)
+    response.refusal_code = code  # as for _anthropic_error_response
+    return response
 
 
 def _ollama_auth_error(response: Response) -> Response:
@@ -35208,6 +35220,7 @@ async def anthropic_messages(request: Request):
             return _anthropic_error_response(
                 message,
                 status_code=upstream.status_code,
+                code=upstream.extensions.get("refusal_code"),
                 headers={**_upstream_retry_after(upstream), **_receipt_headers(upstream)},
                 model=canonical.get("model"),
             )
@@ -35261,6 +35274,7 @@ async def anthropic_messages(request: Request):
             return refusal
         return _anthropic_error_response(
             _upstream_reply_message(_response_json_payload(upstream), int(getattr(upstream, "status_code", 502) or 502)),
+            code=_reply_code(_response_json_payload(upstream)),
             status_code=int(getattr(upstream, "status_code", 502) or 502),
             headers={**_upstream_retry_after(upstream), **_receipt_headers(upstream)},
             model=canonical.get("model"),
@@ -35360,6 +35374,7 @@ async def _ollama_forward_non_streaming(
             return refusal
         return _ollama_error_response(
             _upstream_reply_message(_response_json_payload(upstream), int(getattr(upstream, "status_code", 502) or 502)),
+            code=_reply_code(_response_json_payload(upstream)),
             status_code=int(getattr(upstream, "status_code", 502) or 502),
             headers={**_upstream_retry_after(upstream), **_receipt_headers(upstream)},
             model=canonical.get("model"),
@@ -35409,6 +35424,7 @@ async def _ollama_forward_streaming(
         return _ollama_error_response(
             message,
             status_code=upstream.status_code,
+            code=upstream.extensions.get("refusal_code"),
             headers={**_upstream_retry_after(upstream), **_receipt_headers(upstream)},
             model=canonical.get("model"),
         )
@@ -35470,6 +35486,7 @@ async def _ollama_forward_embeddings(
             return refusal
         return _ollama_error_response(
             _upstream_reply_message(_response_json_payload(upstream), int(getattr(upstream, "status_code", 502) or 502)),
+            code=_reply_code(_response_json_payload(upstream)),
             status_code=int(getattr(upstream, "status_code", 502) or 502),
             model=canonical.get("model"),
         )
