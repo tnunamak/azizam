@@ -26,6 +26,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 
 from gateway import receipt_store
+from gateway.backends.llm_execution import RequestDisconnectWatcher
 from gateway.model_routes import carries_route_state
 from gateway.stable_aliases import ModelStep
 
@@ -264,7 +265,7 @@ async def _asked(handler: Handler, attempt: Request, wait: float | None, *, boun
                 return response, _StreamFailure(response.status_code, getattr(response, "refusal_code", None) or error_code(response.body) or f"http_{response.status_code}",
                                                 told=bool(response.body))
             if isinstance(response, StreamingResponse) and not bound:
-                return await _started(response, hold=max(HOLD_SECONDS, wait or 0.0))
+                return await _started(response, attempt, hold=max(HOLD_SECONDS, wait or 0.0))
             return response, None
     except TimeoutError:
         if not limit.expired():
@@ -272,16 +273,30 @@ async def _asked(handler: Handler, attempt: Request, wait: float | None, *, boun
         return Response(status_code=504), _StreamFailure(504, "deadline_exceeded", told=False)
 
 
-async def _started(response: StreamingResponse, *, hold: float) -> tuple[Response, _StreamFailure | None]:
+async def _started(response: StreamingResponse, attempt: Request, *, hold: float) -> tuple[Response, _StreamFailure | None]:
     """Hold a stream until its first piece of an answer. Returns the response to send on and, when it failed before
-    that piece, the reason; the held events are then the whole response."""
+    that piece, the reason; the held events are then the whole response. Nobody else listens for the caller meanwhile:
+    the step's own watch ended with its headers, and the server's begins when the response is sent. So a caller that
+    leaves is noticed here, and the step is stopped."""
     pump, held, unread = _Pump(response.body_iterator), [], b""
     failure: _StreamFailure | None = None
-    deadline = asyncio.get_running_loop().time() + hold
+    loop = asyncio.get_running_loop()
+    deadline, limit = loop.time() + hold, None
+    caller = RequestDisconnectWatcher(attempt.receive)
+
+    def left(_: asyncio.Task[None]) -> None:
+        """End the wait for the next chunk now. The chunk is awaited directly, so that ending the wait never loses one."""
+        nonlocal deadline
+        deadline = min(deadline, loop.time())
+        if limit is not None and not limit.expired():
+            limit.reschedule(deadline)
+
+    leaving = asyncio.create_task(caller.wait())
+    leaving.add_done_callback(left)
     try:
         while failure is None:
             try:
-                async with asyncio.timeout_at(deadline):
+                async with asyncio.timeout_at(deadline) as limit:
                     chunk = await pump.next()
             except TimeoutError:
                 break
@@ -299,13 +314,23 @@ async def _started(response: StreamingResponse, *, hold: float) -> tuple[Respons
                 failure = said
             elif said == "answer" or sum(map(len, held)) > _HOLD_BYTES:
                 break
+        if caller.disconnected:  # whatever else ended the hold: nobody is there for this answer or for another model's
+            failure = _StreamFailure(_HUNG_UP, "cancelled")
+            response = Response(status_code=_HUNG_UP, background=response.background)
     except BaseException:
+        limit = None  # a time limit that has ended cannot be moved; ``left`` may still be on its way
         await pump.close()
         if response.background is not None:
             await response.background()
         raise
+    finally:
+        limit = None
+        leaving.cancel()
+        await caller.aclose()  # before the response is sent: from there the server alone reads what the caller does
     if failure is not None:
         await pump.close()
+    if not isinstance(response, StreamingResponse):
+        return response, failure
 
     async def body() -> AsyncIterator[bytes]:
         try:

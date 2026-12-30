@@ -2,6 +2,7 @@
 import asyncio
 import gc
 import json
+import time
 
 import pytest
 from starlette.requests import Request
@@ -17,12 +18,19 @@ STEPS = (LOCAL, CLOUD, LAST)
 
 def request_for(body):
     raw = json.dumps(body).encode()
+    left = asyncio.Event()
+    messages = [{"type": "http.request", "body": raw, "more_body": False}]
 
     async def receive():
-        return {"type": "http.request", "body": raw, "more_body": False}
+        if messages:
+            return messages.pop()
+        await left.wait()  # as a server does: after the body, only the caller leaving is news
+        return {"type": "http.disconnect"}
 
-    return Request({"type": "http", "method": "POST", "path": "/v1/chat/completions", "query_string": b"",
-                    "headers": [(b"content-length", str(len(raw)).encode()), (b"x-app", b"1")], "state": {"kept": 1}}, receive)
+    request = Request({"type": "http", "method": "POST", "path": "/v1/chat/completions", "query_string": b"",
+                       "headers": [(b"content-length", str(len(raw)).encode()), (b"x-app", b"1")], "state": {"kept": 1}}, receive)
+    request.left = left
+    return request
 
 
 def refused(status, code="down", **headers):
@@ -667,3 +675,81 @@ def test_a_paid_right_goes_by_the_place_in_the_list_not_by_the_order_asked():
     run = Watched({"last": refused(503), "cloud": ok()}, steps=two, body=body)
     run.go()
     assert run.models == ["last", "cloud"] and backups == {"last": True, "cloud": False}
+
+
+def test_a_caller_that_leaves_before_the_answer_begins_stops_the_model_and_no_other_is_asked():
+    closed = []
+
+    async def reads_for_long():
+        try:
+            while True:
+                yield ": still reading\n\n"
+                await asyncio.sleep(0.01)
+        finally:
+            closed.append(True)
+
+    async def leave():
+        run = Run({"local": StreamingResponse(reads_for_long(), media_type="text/event-stream"), "cloud": stream(HELLO)})
+        asking = asyncio.create_task(run.send())
+        await asyncio.sleep(0.05)
+        assert not asking.done() and not closed
+        run.request.left.set()
+        async with asyncio.timeout(2):
+            await asking
+        assert closed == [True]
+        assert [body["model"] for body in run.asked] == ["local"]
+
+    asyncio.run(leave())
+
+
+def test_a_piece_that_comes_as_the_hold_ends_is_not_lost():
+    """The hold may end in any step of the loop, also after the piece was taken and before it was looked at. Slow steps
+    around the end of the hold, as on a busy machine, reach each of them."""
+    async def answer(arrives):
+        loop = asyncio.get_running_loop()
+        busy_until = loop.time() + 0.02
+
+        def busy():
+            time.sleep(0.0005)
+            if loop.time() < busy_until:
+                loop.call_soon(busy)
+
+        async def late():
+            yield 'data: {"choices": [{"index": 0, "delta": {"role": "assistant"}}]}\n\n'
+            await asyncio.sleep(arrives)
+            for word in ("one", "two"):
+                yield 'data: {"choices": [{"index": 0, "delta": {"content": "%s"}}]}\n\n' % word
+
+        loop.call_soon(busy)
+        response, failure = await model_fallbacks._started(
+            StreamingResponse(late(), media_type="text/event-stream"), request_for({}), hold=0.01)
+        assert failure is None
+        return "".join([part.decode() async for part in response.body_iterator])
+
+    for step in range(80):
+        said = asyncio.run(answer(0.006 + step * 0.00005))
+        assert '"one"' in said and '"two"' in said, f"a piece was lost when it came after {0.006 + step * 0.00005:.5f} s"
+
+
+@pytest.mark.parametrize("last", ['{"error": {"message": "died", "code": 500}}', '{"choices": [{"index": 0, "delta": {"content": "hi"}}]}'],
+                         ids=["the model fails", "the answer begins"])
+def test_no_other_model_is_asked_when_the_caller_leaves_as_the_hold_ends(last):
+    async def leave(steps):
+        faults = []
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: faults.append(context))
+
+        async def ends():
+            yield ": still reading\n\n"
+            await asyncio.sleep(0.01)
+            run.request.left.set()
+            for _ in range(steps):
+                await asyncio.sleep(0)
+            yield f"data: {last}\n\n"
+
+        run = Run({"local": StreamingResponse(ends(), media_type="text/event-stream"), "cloud": stream(HELLO)}, caller=f"{last} {steps}")
+        async with asyncio.timeout(2):
+            response, _ = await run.send()
+        assert (response.status_code, run.models, faults) == (499, ["local"], []), steps
+
+    for steps in range(7):  # the two come in the same step of the loop, or the caller's leaving a little earlier
+        asyncio.run(leave(steps))
