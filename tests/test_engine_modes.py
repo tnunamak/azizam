@@ -379,8 +379,7 @@ def test_a_mode_ends_itself_at_its_time_and_not_before(engines, store, clock):
     assert engines.current.read() is None and engines.told == 1
     look(keeper, 2)
     assert engines.told == 1 and engines.stops == ["one", "two"]
-    entry = admin_store.list_audit(path=store, limit=1)[0]
-    assert (entry["action"], entry["actor_kind"]) == ("engine_mode.normal", "system")
+    assert [entry["actor_kind"] for entry in admin_store.list_audit(path=store, action_prefix="engine_mode.normal")] == ["system"]
 
 
 def test_a_reminder_ends_nothing(engines, store, clock):
