@@ -31,7 +31,7 @@ async def inline_media(body: dict, surface: str) -> None:
             continue
         if surface == "responses" and item.get("type") == "function_call_output":
             parts = item.get("output")
-        elif surface == "chat" and item.get("role") == "tool":
+        elif item.get("role") == "user" or (surface == "chat" and item.get("role") == "tool"):
             parts = item.get("content")
         else:
             continue
@@ -41,7 +41,7 @@ async def inline_media(body: dict, surface: str) -> None:
             if not isinstance(part, dict):
                 continue
             kind = part.get("type")
-            if kind in ("image_url", "input_image"):
+            if kind in ("image_url", "input_image") and item.get("role") != "user":
                 field = "image_url"
                 target = part
                 url = part.get(field)

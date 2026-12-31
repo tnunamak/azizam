@@ -1115,7 +1115,7 @@ def _tool_result_parts(
             image = _anthropic_image_to_openai(block, index, block_index)
             parts.append(image)
         elif isinstance(block, dict) and block.get("type") == "document":
-            parts.extend(_document_parts(block, f"{where}[{i}]", images=True, files=True, urls=True))
+            parts.extend(_document_parts(block, f"{where}[{i}]", images=True, files=True))
         elif isinstance(block, dict) and block.get("type") == "search_result":
             parts.append({"type": "text", "text": _search_result_text(block, f"{where}[{i}]")})
         else:
@@ -1155,10 +1155,10 @@ def _search_result_text(block: dict[str, Any], where: str) -> str:
     return "\n".join([block["title"], block["source"], *texts])
 
 
-def _document_parts(block: dict[str, Any], where: str, *, images: bool, files: bool = False, urls: bool = False) -> list[dict[str, Any]]:
+def _document_parts(block: dict[str, Any], where: str, *, images: bool, files: bool = False) -> list[dict[str, Any]]:
     """A text- or content-source document as Chat parts: its text, and its images where images are allowed.
 
-    A title comes first as "Title: <title>". Where files are allowed, a PDF (base64) is the file part a Chat caller
+    A title comes first as "Title: <title>". Where files are allowed, a PDF (base64 or URL) is the file part a Chat caller
     sends. A model that cannot read files refuses it later, by name.
     """
     source = block.get("source")
@@ -1167,7 +1167,7 @@ def _document_parts(block: dict[str, Any], where: str, *, images: bool, files: b
     if title is not None and not isinstance(title, str):
         raise AnthropicTranslationError(f"{where}.title must be a string")
     heading = f"Title: {title}" if title else ""
-    if files and ((kind == "base64" and source.get("media_type") == "application/pdf") or (urls and kind == "url")):
+    if files and ((kind == "base64" and source.get("media_type") == "application/pdf") or kind == "url"):
         field = "url" if kind == "url" else "data"
         data = source.get(field)
         if not isinstance(data, str) or not data:

@@ -351,17 +351,18 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
         tokens = anthro.estimate_count_tokens({"model": "m", "messages": [{"role": "user", "content": [big]}]})["input_tokens"]
         self.assertTrue(10_000 < tokens < 20_000, tokens)
 
-    def test_a_url_or_file_document_is_still_refused_with_its_path(self) -> None:
+    def test_a_document_url_is_a_file_and_unsupported_sources_name_their_path(self) -> None:
         for source in ({"type": "base64", "media_type": "text/csv", "data": "YSxi"},
                        {"type": "url", "url": "https://example.test/a.pdf"}, {"type": "file", "file_id": "f1"}):
             with self.subTest(source=source["type"]):
-                with self.assertRaises(anthro.AnthropicTranslationError) as caught:
-                    self._user_message([{"type": "text", "text": "a"}, {"type": "document", "source": source}])
-                self.assertIn("unsupported content block type 'document' at messages[0].content[1]", str(caught.exception))
                 if source["type"] == "url":
                     part = self._tool_message({"content": [{"type": "document", "source": source}]})["content"][0]
                     self.assertEqual(part["file"]["file_url"], source["url"])
+                    self.assertEqual(self._user_message([{"type": "document", "source": source}])["content"], [part])
                     continue
+                with self.assertRaises(anthro.AnthropicTranslationError) as caught:
+                    self._user_message([{"type": "text", "text": "a"}, {"type": "document", "source": source}])
+                self.assertIn("unsupported content block type 'document' at messages[0].content[1]", str(caught.exception))
                 with self.assertRaises(anthro.AnthropicTranslationError) as caught:
                     self._tool_message({"content": [{"type": "document", "source": source}]})
                 self.assertIn("'document' at messages[2].content[0].content[0]", str(caught.exception))

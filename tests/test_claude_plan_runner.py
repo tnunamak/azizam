@@ -1633,3 +1633,24 @@ def test_a_broken_file_in_an_old_tool_result_is_a_mark_and_not_its_bytes():
         said = blocks[-1]["text"].split("\n", 1)[1]
         assert "file 1 unavailable" in said and "JVBE" not in said
         assert json.loads(said)[0] == "c1" and json.loads(said)[1][1] == {"type": "text", "text": "a"}
+
+
+def test_user_file_url_is_fetched_as_a_pdf_and_non_pdf_bytes_are_refused(env, monkeypatch):
+    from gateway import media_fetch
+    connect(env)
+    url = "https://example.test/report.pdf"
+    data = b"%PDF-1.4"
+
+    async def fetch(address, **options):
+        assert address == url and options["public_only"]
+        return media_fetch.FetchedMedia(data, "report.pdf", "application/pdf")
+
+    monkeypatch.setattr(media_fetch, "safe_fetch_media", fetch)
+    request = {"model": MODEL, "input": [{"role": "user", "content": [{"type": "input_file", "file_url": url}]}]}
+    assert run(dispatch(env, request, surface="responses")).status_code == 200
+    assert _sent(runs(env)[0]) == [{"type": "document", "source": {
+        "type": "base64", "media_type": "application/pdf", "data": base64.b64encode(data).decode()}}]
+    data = b"<html>"
+    failed = run(dispatch(env, request, surface="responses"))
+    assert failed.status_code == 400 and body_of(failed)["error"]["param"] == "file_url"
+    assert len(runs(env)) == 1
