@@ -5,7 +5,7 @@ import json
 import pytest
 
 from gateway.protocols import claude_code_runner as runner, mcp_park
-from tests.test_claude_plan_runner import (env, connect, dispatch, body_of, runs, run, MODEL, alive)
+from tests.test_claude_plan_runner import (env, connect, dispatch, body_of, runs, run, MODEL, alive, _tiny_replay_png)
 
 TOOLS = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
 
@@ -38,7 +38,7 @@ def test_parallel_loop(env):
 
 
 @pytest.mark.parametrize("extra,code", [
-    ({"tool_choice": "required"}, "plan_tool_choice_unsupported"),
+    ({"tool_choice": {"type": "function", "function": {"name": "unknown"}}}, "plan_tool_choice_unsupported"),
     ({"parallel_tool_calls": False}, "plan_parallel_tools_required"),
     ({"tools": [{"type": "web_search"}]}, "plan_tool_type_unsupported"),
     ({"tools": [{"type": "function", "function": {"name": "x", "strict": True}}]}, "plan_strict_tools_unsupported"),
@@ -245,7 +245,7 @@ def test_streaming_argument_deltas(env):
 
 
 @pytest.mark.parametrize("content", ["text", [{"type": "text", "text": "parts"},
-    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]])
+    {"type": "image_url", "image_url": {"url": "DATA:image/png;BASE64," + _tiny_replay_png(1)}}]])
 def test_tool_result_content(env, content):
     connect(env)
     async def check():
@@ -525,3 +525,155 @@ def test_a_chat_read_again_without_tool_results_says_rebuilt(env, monkeypatch):
     for messages in (hello, [*hello, {"role": "assistant", "content": "answered elsewhere"}, *hello]):
         assert run(dispatch(env, {"model": MODEL, "messages": messages})).status_code == 200
     assert [r.metadata["plan_turn_start"] for r in seen] == ["new", "rebuilt"]
+
+
+def test_named_choice_offers_only_that_function(env):
+    connect(env)
+    request = {"model": MODEL, "input": "look it up", "tools": [
+        {"type": "function", "name": "other"}, {"type": "function", **TOOLS[0]["function"]}],
+        "tool_choice": {"type": "function", "name": "lookup"}}
+
+    async def check():
+        try:
+            reply = body_of(await dispatch(env, request, surface="responses"))
+            assert [item["name"] for item in reply["output"] if item["type"] == "function_call"] == ["lookup"]
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_any_requires_a_call_even_when_the_model_answers_in_words(env):
+    from gateway.protocols import anthropic
+    from tests.test_claude_plan_runner import read_stream
+    connect(env)
+    env.scenario(tool_rounds=0, reply="just words")
+    request = anthropic.messages_request_to_canonical({
+        "model": MODEL, "max_tokens": 100, "messages": body()["messages"],
+        "tools": [{"name": "lookup", "input_schema": {"type": "object"}}], "tool_choice": {"type": "any"}})
+
+    async def check():
+        try:
+            response = await dispatch(env, request)
+            assert response.status_code == 502
+            assert body_of(response)["error"]["code"] == "plan_tool_choice_unmet"
+            stream = await read_stream(await dispatch(env, {**request, "stream": True}))
+            assert "plan_tool_choice_unmet" in stream and "just words" not in stream
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+@pytest.mark.parametrize("part,kind,url", [
+    ({"type": "image_url", "image_url": {"url": "https://example.test/shot"}}, "image", "https://example.test/shot"),
+    ({"type": "file", "file": {"file_url": "https://example.test/doc.pdf"}}, "document", "https://example.test/doc.pdf"),
+])
+def test_linked_result_uses_transcript_then_resumes_the_same_session(env, part, kind, url):
+    connect(env)
+
+    async def check():
+        try:
+            message = body_of(await dispatch(env, body()))["choices"][0]["message"]
+            follow = follow_up(message)
+            follow["messages"][-1]["content"] = [part]
+            env.scenario(tool_rounds=0)
+            reply = body_of(await dispatch(env, follow))["choices"][0]["message"]
+            sent = runs(env)[-1]["stdin"][0]["message"]["content"]
+            assert [b for b in sent if "source" in b] == [{"type": kind, "source": {"type": "url", "url": url}}]
+            assert not runner.RUNNER._parks
+            follow["messages"] += [reply, {"role": "user", "content": "go on"}]
+            assert (await dispatch(env, follow)).status_code == 200
+            previous, last = runs(env)[-2:]
+            assert last["argv"][last["argv"].index("--resume") + 1] == previous["argv"][previous["argv"].index("--session-id") + 1]
+            assert url not in json.dumps(last["stdin"])
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_a_non_web_tool_address_is_refused_before_the_run(env):
+    connect(env)
+    request = {"model": MODEL, "input": [{"type": "function_call_output", "call_id": "c",
+               "output": [{"type": "input_image", "image_url": "ftp://example.test/shot"}]}]}
+    response = run(dispatch(env, request, surface="responses"))
+    assert response.status_code == 400 and body_of(response)["error"]["param"] == "image_url"
+    assert not runs(env)
+
+
+def test_tool_pdf_keeps_readable_files_and_marks_broken_or_large_ones(env, monkeypatch):
+    connect(env)
+    monkeypatch.setattr(runner, "_MAX_SENT_IMAGE_BYTES", 32)
+    pdf = "JVBERi0xLjQ="
+    request = {"model": MODEL, "input": [{"type": "function_call_output", "call_id": "c",
+               "output": [{"type": "input_file", "file_data": "data:application/pdf;base64," + data}
+                          for data in (pdf, "AAAA", "JVBERi0x" * 6)]}]}
+    response = run(dispatch(env, request, surface="responses"))
+    assert response.status_code == 200
+    sent = runs(env)[-1]["stdin"][0]["message"]["content"]
+    assert [b["source"]["data"] for b in sent if b["type"] == "document"] == [pdf]
+    text = "".join(b.get("text", "") for b in sent)
+    assert "PDF could not be read" in text and "PDF too large to show" in text and "base64," not in text
+
+
+def test_strict_calls_are_checked_before_any_arguments_reach_the_app(env):
+    from tests.test_claude_plan_runner import read_stream
+    connect(env)
+    schema = {"type": "object", "$defs": {"zero": {"const": 0}},
+              "properties": {"x": {"$ref": "#/$defs/zero"}}, "required": ["x"]}
+    request = body(tools=[{"type": "function", "function": {"name": "lookup", "strict": True, "parameters": schema}}])
+
+    async def check():
+        try:
+            valid = await read_stream(await dispatch(env, {**request, "stream": True}))
+            chunks = [json.loads(line[6:]) for line in valid.splitlines() if line.startswith("data: {")]
+            calls = [call for chunk in chunks for choice in chunk["choices"]
+                     for call in choice["delta"].get("tool_calls", [])]
+            assert json.loads("".join(call["function"]["arguments"] for call in calls)) == {"x": 0}
+            await runner.RUNNER.close_parks()
+            env.scenario(tool_count=2)  # x=0 followed by x=1, which fails the schema
+            invalid = await read_stream(await dispatch(env, {**request, "stream": True}))
+            assert "plan_strict_tool_mismatch" in invalid and "tool_calls" not in invalid
+            assert not runner.RUNNER._parks
+            failed = await dispatch(env, request)
+            assert failed.status_code == 502 and body_of(failed)["error"]["code"] == "plan_strict_tool_mismatch"
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_schema_patterns_have_a_deadline_for_answers_and_strict_tools(env, monkeypatch):
+    from gateway import plan_schemas
+    connect(env)
+    schema = {"type": "object", "patternProperties": {"^x$": {"type": "integer"}}}
+    tool_request = body(tools=[{"type": "function", "function": {
+        "name": "lookup", "strict": True, "parameters": schema}}])
+    answer_request = body(tools=[], response_format={"type": "json_schema", "json_schema": {
+        "name": "reply", "schema": {"properties": {"answer": {"pattern": ".+"}}}}})
+
+    async def check():
+        try:
+            assert (await dispatch(env, answer_request)).status_code == 200
+            assert (await dispatch(env, tool_request)).status_code == 200
+            await runner.RUNNER.close_parks()
+            # The hermetic runner forbids signalling even a child. Simulate only the timeout from subprocess.run.
+            import subprocess
+            original = subprocess.run
+
+            def expire(command, **options):
+                if command[-1] != plan_schemas.__file__:
+                    return original(command, **options)
+                assert 0 < options["timeout"] <= 5
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+
+            monkeypatch.setattr(subprocess, "run", expire)
+            for request in (answer_request, tool_request):
+                failed = await dispatch(env, request)
+                assert failed.status_code == 502 and body_of(failed)["error"]["code"] == "plan_schema_check_timeout"
+                assert not runner.RUNNER._parks
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())

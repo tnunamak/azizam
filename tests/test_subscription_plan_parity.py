@@ -295,6 +295,10 @@ def test_a_file_in_a_chat_goes_to_the_plan_with_its_name_and_content(role):
         return sent["output" if role == "tool" else "content"]
     assert item({"filename": "a.pdf", "file_data": data}) == [
         {"type": "input_text", "text": "read"}, {"type": "input_file", "filename": "a.pdf", "file_data": data}]
+    url = "https://example.test/report.pdf"
+    assert item({"file_url": url})[-1] == {"type": "input_file", "file_url": url}
+    with pytest.raises(RequestError, match="file_url"):
+        item({"file_url": "file:///report.pdf"})
     with pytest.raises(RequestError, match="file_data"):
         item({"file_id": "file-1"})
 
@@ -310,3 +314,45 @@ def test_an_image_tool_result_goes_to_the_plan_as_input_image():
 def test_a_text_tool_result_stays_one_string():
     assert _tool_output("done") == "done"
     assert _tool_output([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "ab"
+
+
+def test_responses_media_addresses_stay_unchanged_even_in_long_histories(plan, monkeypatch):
+    from gateway import media_fetch
+    monkeypatch.setattr(media_fetch, "safe_fetch_media", lambda *a, **kw: pytest.fail("plan must read its own links"))
+    service, chat, ident, access = plan
+    doc = {"type": "input_file", "file_url": "https://example.test/bill.pdf"}
+    image = {"type": "input_image", "image_url": "http://example.test/picture"}
+    items = [{"role": "user", "content": [doc]}, {"type": "function_call_output", "call_id": "c",
+             "output": [image, doc] * 11}, {"role": "user", "content": "go on"}]
+    send(service, ident, access, "responses", {"model": MODEL, "input": items})
+    assert chat.bodies[0]["input"] == items
+    image["image_url"] = "ftp://example.test/shot"
+    failure = send(service, ident, access, "responses", {"model": MODEL, "input": items})
+    assert failure.status_code == 400 and "image_url" in json.loads(failure.body)["error"]["message"]
+    assert len(chat.bodies) == 1
+
+
+def test_messages_strict_tools_reach_the_plan(plan):
+    from gateway.protocols import anthropic
+    service, chat, ident, access = plan
+    schema = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
+    request = anthropic.messages_request_to_canonical({
+        "model": MODEL, "max_tokens": 100, "messages": [{"role": "user", "content": "look"}],
+        "tools": [{"name": "lookup", "strict": True, "input_schema": schema}]})
+    send(service, ident, access, "chat", request)
+    assert chat.bodies[0]["tools"] == [{"type": "function", "name": "lookup", "parameters": schema, "strict": True}]
+
+
+def test_references_stay_local_to_each_plan_schema(plan):
+    service, chat, ident, access = plan
+    schema = {"type": "object", "$defs": {"label": {"type": "string"}},
+              "properties": {"name": {"$ref": "#/$defs/label"}}, "examples": [{"$ref": "literal text"}]}
+    body = {"model": MODEL, "input": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "function", "name": "lookup", "parameters": schema}],
+            "text": {"format": {"type": "json_schema", "name": "reply", "schema": schema}}}
+    assert send(service, ident, access, "responses", body).status_code == 200
+    assert chat.bodies[0]["tools"][0]["parameters"] == chat.bodies[0]["text"]["format"]["schema"] == schema
+    body["tools"][0]["parameters"] = {"type": "object", "properties": {"x": {"$ref": "https://example.test/x"}}}
+    failed = send(service, ident, access, "responses", body)
+    assert failed.status_code == 400 and json.loads(failed.body)["error"]["param"] == "tools[0].parameters"
+    assert len(chat.bodies) == 1

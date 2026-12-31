@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from gateway import transport_budgets
+from gateway import client_errors, transport_budgets
 from gateway.reasoning_efforts import capped_effort
 from gateway.subscription_kinds import Refusal, SubscriptionKind
 from gateway.provider_protocols import RequestError, DiscoveryError, ReplyDecoder
@@ -36,6 +36,23 @@ _HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}")
 
 # ---------------------------------------------------------------- request checks and translation
 
+def web_address(value: Any) -> bool:
+    if not isinstance(value, str) or not value.lower().startswith(("https://", "http://")):
+        return False
+    try:
+        return bool(urlsplit(value).hostname)
+    except ValueError:
+        return False
+
+
+def check_media_address(value: Any, field: str) -> None:
+    if field == "image_url" and isinstance(value, str) and value.lower().startswith("data:"):
+        return
+    if not web_address(value):
+        code = "plan_invalid_" + field
+        raise RequestError(code, client_errors.CODE_REASONS[code], param=field)
+
+
 def _check_responses_request(body: Mapping[str, Any], kind: SubscriptionKind) -> dict[str, Any]:
     """The upstream payload for a Responses request, or a named 400 for a field the plan endpoint rejects."""
     for key in body:
@@ -50,6 +67,16 @@ def _check_responses_request(body: Mapping[str, Any], kind: SubscriptionKind) ->
         if isinstance(item, Mapping) and item.get("role") == "system" and item.get("type", "message") == "message":
             raise RequestError("plan_system_message_unsupported",
                                    "Use instructions or a developer message instead of a system message.", param="input")
+        if isinstance(item, Mapping):
+            parts = item.get("output" if item.get("type") == "function_call_output" else "content")
+            for part in parts if isinstance(parts, list) else ():
+                if not isinstance(part, Mapping):
+                    continue
+                if part.get("type") == "input_image" and "image_url" in part:
+                    image = part["image_url"]
+                    check_media_address(image.get("url") if isinstance(image, Mapping) else image, "image_url")
+                elif part.get("type") == "input_file" and "file_url" in part:
+                    check_media_address(part["file_url"], "file_url")
     return dict(body)
 
 
@@ -142,9 +169,14 @@ def _user_parts(content: Any) -> list[dict[str, Any]]:
             url = image.get("url") if isinstance(image, Mapping) else image
             if not isinstance(url, str) or not url:
                 raise RequestError("plan_unsupported_content", "An image needs an address.", param="messages")
+            check_media_address(url, "image_url")
             parts.append({"type": "input_image", "image_url": url})
         elif kind == "file":
             file = part.get("file")
+            if isinstance(file, Mapping) and "file_url" in file:
+                check_media_address(file["file_url"], "file_url")
+                parts.append({"type": "input_file", "file_url": file["file_url"]})
+                continue
             data = file.get("file_data") if isinstance(file, Mapping) else None
             if not isinstance(data, str) or not data:  # a file id belongs to an account the plan cannot read
                 raise RequestError("plan_unsupported_content", "A file needs its content in file_data.", param="messages")

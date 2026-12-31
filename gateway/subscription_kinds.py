@@ -89,6 +89,13 @@ class SubscriptionKind:
 
     def refusal_for_failed(self, code: str | None) -> Refusal:
         """The refusal for a ``response.failed`` event: its code names the status, else a plain upstream error."""
+        if code in ("plan_image_url_unreadable", "plan_file_url_unreadable", "plan_media_url_unreadable"):
+            from gateway.client_errors import CODE_REASONS
+            return Refusal(400, code, CODE_REASONS[code])
+        if code in ("plan_tool_choice_unmet", "plan_strict_tool_mismatch", "plan_answer_schema_mismatch",
+                    "plan_schema_check_timeout"):
+            from gateway.client_errors import CODE_REASONS
+            return Refusal(502, code, CODE_REASONS[code])
         return self.refusal_for(self.failed_codes.get(code or "", 502), code)
 
     def usage_snapshot(self, headers: Mapping[str, str], *, now: int) -> dict[str, Any] | None:
