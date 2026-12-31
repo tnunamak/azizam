@@ -550,8 +550,9 @@ def _named(name):
 
 @pytest.mark.parametrize("choice,next_choice", [
     ("required", "auto"), (_named("lookup"), "auto"), (_named("lookup"), _named("other.tool")),
+    ("auto", "required"),
 ])
-def test_forced_choice_lasts_one_step_in_the_same_run(env, choice, next_choice):
+def test_a_demanded_call_is_asked_for_in_a_turn_of_its_own_and_lasts_one_step(env, choice, next_choice):
     connect(env)
     env.scenario(tool_rounds=1 if next_choice == "auto" else 2, follow_choice=True)
     request = body(tools=[*TOOLS, _named("other.tool")], tool_choice=choice)
@@ -566,9 +567,13 @@ def test_forced_choice_lasts_one_step_in_the_same_run(env, choice, next_choice):
             if next_choice == "auto":
                 assert second["content"] == "done"
             else:
-                assert second["tool_calls"][0]["function"]["name"] == "other.tool"
-            only, = runs(env)
-            assert "For this turn" in json.dumps(only["stdin"]) and "For this turn" not in only["system"]
+                wanted = "lookup" if next_choice == "required" else "other.tool"
+                assert second["tool_calls"][0]["function"]["name"] == wanted
+            # The held run answers a free step. A demand after tool results starts a new turn: a model does not obey
+            # an instruction that stands inside a tool result.
+            asked = ["For this turn" in json.dumps(one["stdin"]) for one in runs(env)]
+            assert asked == ([True] if next_choice == "auto" else [choice != "auto", True])
+            assert not any("For this turn" in one["system"] for one in runs(env))
         finally:
             await runner.RUNNER.close_parks()
             await mcp_park.close()
