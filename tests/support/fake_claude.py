@@ -192,11 +192,15 @@ def run(argv: list[str], plan: dict) -> int:
         for round_index in range(plan.get("tool_rounds", 1)):
             stream({"type": "message_start", "message": {"model": flag(argv, "--model"), **call_start(round_index)}})
             count = plan.get("tool_count", 1)
+            chosen = plan.get("tool_indices", [0] * count)
+            if plan.get("follow_choice"):
+                prompt = tool_reply or "\n".join(p.get("text", "") for p in lines[-1]["message"]["content"])
+                chosen = [next((n for n, tool in enumerate(catalog) if "mcp__caller__" + tool["name"] in prompt), 0)]
             for i in range(count):
                 stream({"type": "content_block_start", "index": i,
-                        "content_block": {"type": "tool_use", "id": f"toolu_{round_index}_{i}" if round_index else f"toolu_{i}", "name": "mcp__caller__" + catalog[0]["name"], "input": {}}})
+                        "content_block": {"type": "tool_use", "id": f"toolu_{round_index}_{i}" if round_index else f"toolu_{i}", "name": "mcp__caller__" + catalog[chosen[i]]["name"], "input": {}}})
                 stream({"type": "content_block_delta", "index": i, "delta": {"type": "input_json_delta", "partial_json": '{"x":'}})
-                stream({"type": "content_block_delta", "index": i, "delta": {"type": "input_json_delta", "partial_json": str(i) + '}'}})
+                stream({"type": "content_block_delta", "index": i, "delta": {"type": "input_json_delta", "partial_json": "!" if plan.get("broken_arguments") else str(i) + '}'}})
                 stream({"type": "content_block_stop", "index": i})
             stream({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": call_output(round_index, 5), **({"output_tokens_details": {"thinking_tokens": 1}} if calls else {})}})
             # Like the real binary, the session file holds the conversation so far while the calls wait.
@@ -205,7 +209,7 @@ def run(argv: list[str], plan: dict) -> int:
             if plan.get("exit_parked"):
                 return 0
             with ThreadPoolExecutor(max_workers=count) as pool:
-                futures = [pool.submit(rpc, "tools/call", {"name": catalog[0]["name"], "arguments": {"x": i},
+                futures = [pool.submit(rpc, "tools/call", {"name": catalog[chosen[i]]["name"], "arguments": {"x": i},
                            "_meta": {"claudecode/toolUseId": f"toolu_{round_index}_{i}" if round_index else f"toolu_{i}"}}) for i in range(count)]
                 tool_reply = "|".join("".join(p.get("text", "[image]") for p in f.result()["content"]) for f in futures)
             for _ in range(count):
@@ -224,7 +228,7 @@ def run(argv: list[str], plan: dict) -> int:
                       {"type": "content_block_stop", "index": 1},
                       {"type": "message_delta", "delta": {"stop_reason": "tool_use"}}, {"type": "message_stop"}):
             emit({"type": "stream_event", "parent_tool_use_id": None, "session_id": session, "event": event})
-    answer = json.dumps({"answer": reply}) if schema else reply
+    answer = plan.get("schema_answer", json.dumps({"answer": reply})) if schema else reply
     if plan.get("partial", True):
         if plan.get("init_late") == "after_text":  # a binary that breaks the order: text first, init after
             init()

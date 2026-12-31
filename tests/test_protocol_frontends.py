@@ -166,9 +166,8 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
         out = anthro.messages_request_to_canonical(body)
         self.assertEqual(
             out["response_format"],
-            {"type": "json_schema", "json_schema": {"name": "output_format", "schema": schema}},
+            {"type": "json_schema", "json_schema": {"name": "output_format", "schema": schema, "strict": True}},
         )
-        self.assertNotIn("strict", out["response_format"]["json_schema"])
         # Counting tokens goes through the same translation and still works.
         self.assertGreaterEqual(anthro.estimate_count_tokens(body)["input_tokens"], 1)
 

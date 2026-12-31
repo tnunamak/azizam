@@ -79,6 +79,7 @@ class ParkRun:
                     salt += 1
             aliases[name] = alias
             self._names[alias] = name
+        self._aliases = aliases
         self.tools = [{"name": aliases[f["name"]], "description": f.get("description", ""),
                        "inputSchema": f.get("parameters") or {"type": "object"},
                        "annotations": {"readOnlyHint": True},
@@ -89,6 +90,9 @@ class ParkRun:
         return {"mcpServers": {"caller": {"type": "http", "url": f"{self._server.url}/mcp/{self.id}",
                                           "headers": {"Authorization": f"Bearer {self._bearer}"},
                                           "timeout": timeout_ms}}}
+
+    def to_mcp_name(self, caller_name: str) -> str:
+        return _PREFIX + self._aliases[caller_name]
 
     def to_caller_name(self, mcp_name: str) -> str:
         """Translate the binary stream's names (including mcp__caller__)."""

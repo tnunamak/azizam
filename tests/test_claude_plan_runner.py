@@ -1671,12 +1671,26 @@ def test_user_file_url_is_a_document_and_only_web_addresses_are_sent(env):
     assert len(runs(env)) == 1
 
 
+@pytest.mark.parametrize("surface", ["chat", "responses"])
+def test_non_strict_answers_still_require_json_but_may_differ_from_the_schema(env, surface):
+    connect(env)
+    fmt = {"name": "reply", "schema": {"type": "object", "required": ["absent"]}}
+    request = ({"messages": [{"role": "user", "content": "hi"}],
+                "response_format": {"type": "json_schema", "json_schema": fmt}} if surface == "chat"
+               else {"input": "hi", "text": {"format": {"type": "json_schema", "strict": False, **fmt}}})
+    request["model"] = MODEL
+    assert run(dispatch(env, request, surface=surface)).status_code == 200
+    env.scenario(schema_answer="plain words")
+    failed = run(dispatch(env, request, surface=surface))
+    assert failed.status_code == 502 and body_of(failed)["error"]["code"] == "plan_answer_schema_mismatch"
+
+
 def test_answer_reference_is_checked_before_and_after_the_run(env):
     connect(env)
     schema = {"type": "object", "$defs": {"value": {"type": "string"}},
               "properties": {"answer": {"$ref": "#/$defs/value"}}, "required": ["answer"]}
     request = {"model": MODEL, "messages": [{"role": "user", "content": "hi"}],
-               "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}}}
+               "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}}}
     assert run(dispatch(env, request)).status_code == 200
     argv = runs(env)[0]["argv"]
     assert json.loads(argv[argv.index("--json-schema") + 1]) == schema

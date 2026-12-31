@@ -210,6 +210,14 @@ def _text(content: Any, *, param: str) -> str:
     raise RequestError("plan_unsupported_content", "Message content must be text.", param=param)
 
 
+def _named_tool(choice: Any, *, responses: bool) -> str | None:
+    if isinstance(choice, Mapping) and choice.get("type") == "function":
+        target = choice if responses else choice.get("function")
+        if isinstance(target, Mapping) and isinstance(target.get("name"), str):
+            return target["name"]
+    return None
+
+
 def _tools(body: Mapping[str, Any], *, responses: bool = False) -> list[dict]:
     choice = body.get("tool_choice")
     if body.get("parallel_tool_calls") is False:
@@ -229,12 +237,9 @@ def _tools(body: Mapping[str, Any], *, responses: bool = False) -> list[dict]:
         return [] if choice == "none" else out
     if choice == "required" and out:
         return out
-    if isinstance(choice, Mapping) and choice.get("type") == "function":
-        target = choice if responses else choice.get("function")
-        if isinstance(target, Mapping):
-            selected = [tool for tool in out if tool["function"]["name"] == target.get("name")]
-            if len(selected) == 1:
-                return selected
+    name = _named_tool(choice, responses=responses)
+    if name and sum(tool["function"]["name"] == name for tool in out) == 1:
+        return out
     code = "plan_tool_choice_unsupported"
     raise RequestError(code, client_errors.CODE_REASONS[code], param="tool_choice")
 
@@ -265,19 +270,20 @@ _SCHEMA_TOOL = "StructuredOutput"
 _MAX_SCHEMA_BYTES = 100_000  # it travels as one command-line value, which Linux ends at 128 KiB
 
 
-def _validate_answer(text: Any, encoded_schema: str) -> None:
-    schema = json.loads(encoded_schema)
+def _validate_answer(text: Any, encoded_schema: str, strict: bool) -> None:
     answer = json.loads(text, parse_constant=responses_plan._reject_non_json_constant)
-    plan_schemas.validate(jsonschema.validators.validator_for(schema)(schema, registry=Registry()), answer)
+    if strict:
+        schema = json.loads(encoded_schema)
+        plan_schemas.validate(jsonschema.validators.validator_for(schema)(schema, registry=Registry()), answer)
 
 
-def _answer_schema(fmt: Any, *, param: str) -> str | None:
-    """The JSON schema the answer must follow, as text; None for a text answer. Both request forms name it alike."""
+def _answer_schema(fmt: Any, *, param: str) -> tuple[str | None, bool]:
+    """The schema to send to the client and whether the caller requires an exact match."""
     kind = fmt.get("type") if isinstance(fmt, Mapping) else None
     if fmt is None or kind == "text":
-        return None
+        return None, False
     if kind == "json_object":
-        return '{"type":"object"}'
+        return '{"type":"object"}', False
     held = fmt.get("json_schema", fmt) if kind == "json_schema" else None
     schema = held.get("schema") if isinstance(held, Mapping) else None
     if not isinstance(schema, Mapping):
@@ -292,7 +298,7 @@ def _answer_schema(fmt: Any, *, param: str) -> str | None:
     if len(text) > _MAX_SCHEMA_BYTES:
         raise RequestError("plan_unsupported_parameter", f"The schema is longer than {_MAX_SCHEMA_BYTES} characters.",
                            param=param)
-    return text
+    return text, held.get("strict") is True
 
 
 def _call_turn(call_id, name, arguments):
@@ -328,7 +334,7 @@ def _chat_payload(body: Mapping[str, Any]) -> dict[str, Any]:
     tools = _tools(body)
     if body.get("n") not in (None, 1):
         raise RequestError("plan_unsupported_parameter", "n must be 1 for this plan model.", param="n")
-    schema = _answer_schema(body.get("response_format"), param="response_format")
+    schema, strict_answer = _answer_schema(body.get("response_format"), param="response_format")
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise RequestError("plan_input_required", "messages must be a non-empty list.", param="messages")
@@ -347,7 +353,7 @@ def _chat_payload(body: Mapping[str, Any]) -> dict[str, Any]:
             turns.append(_call_turn(call.get("id"), function.get("name"), function.get("arguments")))
     effort = body.get("reasoning_effort")
     return {"system": "\n\n".join(system), "turns": turns, "effort": effort if isinstance(effort, str) and effort else None, "tools": tools, "affinity": body.get("prompt_cache_key"),
-            "schema": schema}
+            "schema": schema, "strict_answer": strict_answer}
 
 
 def _responses_payload(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -360,7 +366,7 @@ def _responses_payload(body: Mapping[str, Any]) -> dict[str, Any]:
     text = body.get("text")
     if text is not None and (not isinstance(text, Mapping) or set(text) - {"format"}):
         raise RequestError("plan_unsupported_parameter", "Only text.format is supported for this plan model.", param="text")
-    schema = _answer_schema((text or {}).get("format"), param="text")
+    schema, strict_answer = _answer_schema((text or {}).get("format"), param="text")
     system: list[str] = []
     instructions = body.get("instructions")
     if instructions is not None:
@@ -391,7 +397,7 @@ def _responses_payload(body: Mapping[str, Any]) -> dict[str, Any]:
         raise RequestError("plan_unsupported_reasoning_effort", "reasoning must be an object.", param="reasoning")
     effort = (reasoning or {}).get("effort")
     return {"system": "\n\n".join(system), "turns": turns, "effort": effort if isinstance(effort, str) and effort else None, "tools": tools, "affinity": body.get("prompt_cache_key"),
-            "schema": schema}
+            "schema": schema, "strict_answer": strict_answer}
 
 
 def _check_turns(turns: list[tuple[str, str]], param: str) -> None:
@@ -660,10 +666,9 @@ def _prepare_results(payload: dict, results: list) -> None:
             if linked or not picture:
                 # MCP results have no document or URL block.
                 payload["rebuild_results"] = True
-            if linked:
-                continue
-            size = len(value.partition(",")[2]) if isinstance(value, str) else 0
-            too_large = count >= _MAX_SENT_PICTURES or size > remaining or (picture and size > _MAX_ONE_IMAGE_BYTES)
+            size = 0 if linked or not isinstance(value, str) else len(value) - value.find(",") - 1
+            too_many = count >= _MAX_SENT_PICTURES
+            too_large = too_many or size > remaining or (picture and size > _MAX_ONE_IMAGE_BYTES)
             block = None if too_large else _result_block(part, current=True)
             if block is not None and _is_whole_picture(block):
                 count += 1
@@ -671,6 +676,8 @@ def _prepare_results(payload: dict, results: list) -> None:
                 continue
             name = "picture" if picture else "PDF"
             reason = "too large to show" if too_large else "could not be read"
+            if too_many:
+                reason = "not shown: too many attachments"
             parts[index] = {"type": "text", "text": f"[{name} {reason}]"}
             result[1] = parts
             payload["shown_results"] = results
@@ -1167,6 +1174,14 @@ class _Run:
                 _delete_session_file(attempt.home, attempt.session_id)
         self._attempted.clear()
 
+    def _tool_instruction(self) -> dict[str, str] | None:
+        """One step only. Name the tool as the model sees it, including any MCP alias."""
+        if not self._payload.get("require_tool"):
+            return None
+        name = self._payload.get("named_tool")
+        target = "only " + self._park.to_mcp_name(name) if name else "a tool from the caller MCP server"
+        return {"type": "text", "text": f"For this turn, call {target} before answering."}
+
     async def _one_run(self, plan: "_Plan", deadline: float):
         handle = self._credential.value
         try:
@@ -1199,7 +1214,9 @@ class _Run:
                                   "--system-prompt-file", str(self._prompt_file), "--session-id", plan.session_id,
                                   *(("--resume", plan.resume, "--fork-session") if plan.resume else ()),
                                   *(("--resume-session-at", plan.resume_at) if plan.resume_at else ()))
-            message = {"type": "user", "message": {"role": "user", "content": plan.blocks},
+            instruction = self._tool_instruction()
+            content = [*plan.blocks, instruction] if instruction else plan.blocks
+            message = {"type": "user", "message": {"role": "user", "content": content},
                        "parent_tool_use_id": None, "session_id": ""}
             process = await self._spawn(argv, json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
         except Exception:  # noqa: BLE001 - an executable that is missing or cannot start: one named refusal
@@ -1219,6 +1236,8 @@ class _Run:
     async def _read_run(self, plan, deadline, initialized=True):
         process = self._process
         strict = self._payload["strict_validators"]
+        named = self._payload.get("named_tool")
+        hold_group = bool(strict or named)
         error_code: str | None = None
         rate_limited = False
         loop = asyncio.get_running_loop()
@@ -1284,10 +1303,13 @@ class _Run:
                     except KeyError:
                         yield self._failed("runner_unsafe")
                         return
+                    if named and name != named:
+                        yield self._failed("plan_tool_choice_unmet", self._step_usage())
+                        return
                     item = {"type": "function_call", "id": block["id"], "call_id": block["id"], "name": name,
                             "arguments": json.dumps(block["input"]) if block.get("input") else "", "status": "in_progress"}
                     self._blocks[index] = item
-                    if strict:
+                    if hold_group:
                         continue
                     for piece in self._open():
                         yield piece
@@ -1296,7 +1318,7 @@ class _Run:
                         and index in self._blocks:
                     item = self._blocks[index]
                     item["arguments"] += delta.get("partial_json", "")
-                    if strict:
+                    if hold_group:
                         continue
                     yield _sse({"type": "response.function_call_arguments.delta", "item_id": item["id"],
                                 "output_index": list(self._blocks).index(index) + 1, "delta": delta.get("partial_json", "")})
@@ -1310,13 +1332,13 @@ class _Run:
                         yield self._failed("plan_schema_check_timeout", self._step_usage())
                         return
                     except Exception:  # malformed JSON, mismatch or an unresolved schema reference
-                        yield self._failed("plan_strict_tool_mismatch" if strict else "runner_exited", self._step_usage())
+                        yield self._failed("plan_strict_tool_mismatch" if item["name"] in strict else "runner_exited", self._step_usage())
                         return
                     item["arguments"] = json.dumps(args, separators=(",", ":"))
                     item["status"] = "completed"
                     self._calls[item["call_id"]] = item
                     self._park.expect(item["call_id"], item["name"], args)
-                    if strict:
+                    if hold_group:
                         continue
                     yield _sse({"type": "response.function_call_arguments.done", "item_id": item["id"],
                                 "output_index": list(self._blocks).index(index) + 1, "arguments": item["arguments"]})
@@ -1326,8 +1348,8 @@ class _Run:
                     if self._step_calls and isinstance(raw.get("usage"), Mapping):
                         self._step_calls[-1].update(raw["usage"])
                 elif self._park and event_type == "message_stop" and self._stop_reason == "tool_use" and self._calls:
-                    if strict:
-                        # Release a parallel group together, only after every call has passed its schema.
+                    if hold_group:
+                        # Release a group only after every call passes the name and schema checks.
                         for piece in self._open():
                             yield piece
                         for position, call in enumerate(self._calls.values(), 1):
@@ -1401,7 +1423,8 @@ class _Run:
                     return
                 if self._payload.get("schema"):
                     try:
-                        await asyncio.to_thread(_validate_answer, event.get("result"), self._payload["schema"])
+                        await asyncio.to_thread(_validate_answer, event.get("result"), self._payload["schema"],
+                                                self._payload["strict_answer"])
                     except TimeoutError:
                         yield self._failed("plan_schema_check_timeout", usage)
                         return
@@ -1501,6 +1524,7 @@ class ClaudeCodeRunner:
         _check_turns(payload["turns"], "input" if surface == "responses" else "messages")
         payload["stream"] = bool(body.get("stream"))
         payload["require_tool"] = body.get("tool_choice") not in (None, "auto", "none")
+        payload["named_tool"] = _named_tool(body.get("tool_choice"), responses=surface == "responses")
         payload["strict_validators"] = _strict_validators(payload["tools"])
         return payload
 
@@ -1541,8 +1565,6 @@ class ClaudeCodeRunner:
     def prepare(self, payload: Mapping[str, Any], kind: SubscriptionKind, namespace: str, slug: str, *,
                 caller: str = "") -> dict[str, Any]:
         system = str(payload.get("system") or "") or str(kind.row["runner"]["default_system_prompt"])
-        if payload.get("require_tool"):
-            system += "\n\nFor this turn, call a tool from the caller MCP server before answering."
         return {**payload, "system": system, "model": slug, "caller": caller}
 
     def turn_state_header(self, kind: SubscriptionKind) -> str | None:
@@ -1719,6 +1741,7 @@ class ClaudeCodeRunner:
                 park.started = "continued"
                 park.headers["x-plan-turn-start"] = park.started
                 park._current_plan.turns = list(payload["turns"])
+                instruction = park._tool_instruction()
                 for call_id, content in payload.get("shown_results", results):
                     # Responses input_text/input_image parts use the same MCP content contract as Chat.
                     if isinstance(content, list):
@@ -1726,6 +1749,9 @@ class ClaudeCodeRunner:
                                    {"type": "image_url", "image_url": {"url": _image_address(p.get("image_url"))}}
                                    if p.get("type") == "input_image" else p
                                    for p in content]
+                    # The waiting process accepts the next step only through MCP. Add the instruction once.
+                    if instruction and call_id == ids[-1]:
+                        content = [*(content if isinstance(content, list) else [content]), instruction]
                     park._park.resolve(call_id, content)
                 return _NoClient(), _Segment(park)
         return _NoClient(), _Segment(_Run(self, kind, payload, credential, busy=not self._take(kind)))

@@ -527,8 +527,9 @@ def test_a_chat_read_again_without_tool_results_says_rebuilt(env, monkeypatch):
     assert [r.metadata["plan_turn_start"] for r in seen] == ["new", "rebuilt"]
 
 
-def test_named_choice_offers_only_that_function(env):
+def test_named_choice_instructs_the_model_to_use_the_requested_function(env):
     connect(env)
+    env.scenario(follow_choice=True)
     request = {"model": MODEL, "input": "look it up", "tools": [
         {"type": "function", "name": "other"}, {"type": "function", **TOOLS[0]["function"]}],
         "tool_choice": {"type": "function", "name": "lookup"}}
@@ -537,6 +538,73 @@ def test_named_choice_offers_only_that_function(env):
         try:
             reply = body_of(await dispatch(env, request, surface="responses"))
             assert [item["name"] for item in reply["output"] if item["type"] == "function_call"] == ["lookup"]
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def _named(name):
+    return {"type": "function", "function": {"name": name}}
+
+
+@pytest.mark.parametrize("choice,next_choice", [
+    ("required", "auto"), (_named("lookup"), "auto"), (_named("lookup"), _named("other.tool")),
+])
+def test_forced_choice_lasts_one_step_in_the_same_run(env, choice, next_choice):
+    connect(env)
+    env.scenario(tool_rounds=1 if next_choice == "auto" else 2, follow_choice=True)
+    request = body(tools=[*TOOLS, _named("other.tool")], tool_choice=choice)
+
+    async def check():
+        try:
+            first = body_of(await dispatch(env, request))["choices"][0]["message"]
+            assert first["tool_calls"][0]["function"]["name"] == "lookup"
+            request["messages"] += [first, {"role": "tool", "tool_call_id": "toolu_0", "content": "done"}]
+            request["tool_choice"] = next_choice
+            second = body_of(await dispatch(env, request))["choices"][0]["message"]
+            if next_choice == "auto":
+                assert second["content"] == "done"
+            else:
+                assert second["tool_calls"][0]["function"]["name"] == "other.tool"
+            only, = runs(env)
+            assert "For this turn" in json.dumps(only["stdin"]) and "For this turn" not in only["system"]
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_named_choice_rejects_an_entire_parallel_group_before_streaming(env):
+    from tests.test_claude_plan_runner import read_stream
+    connect(env)
+    request = body(tools=[*TOOLS, _named("other")], tool_choice=_named("lookup"))
+
+    async def check():
+        try:
+            env.scenario(tool_count=2, tool_indices=[0, 1])
+            stream = await read_stream(await dispatch(env, {**request, "stream": True}))
+            assert "plan_tool_choice_unmet" in stream and "tool_calls" not in stream and "toolu_" not in stream
+            env.scenario(tool_indices=[1])
+            failed = await dispatch(env, request)
+            assert failed.status_code == 502 and body_of(failed)["error"]["code"] == "plan_tool_choice_unmet"
+            assert not runner.RUNNER._parks
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_broken_arguments_of_an_unchecked_tool_do_not_blame_another_tools_schema(env):
+    connect(env)
+    env.scenario(broken_arguments=True)
+    request = body(tools=[*TOOLS, {"type": "function", "function": {
+        "name": "other", "strict": True, "parameters": {"type": "object"}}}])
+
+    async def check():
+        try:
+            failed = await dispatch(env, request)
+            assert failed.status_code == 502 and body_of(failed)["error"]["code"] == "plan_upstream_error"
         finally:
             await runner.RUNNER.close_parks()
             await mcp_park.close()
@@ -602,6 +670,22 @@ def test_a_non_web_tool_address_is_refused_before_the_run(env):
     assert not runs(env)
 
 
+def test_tool_links_and_inline_files_share_one_limit_across_parallel_results(env, monkeypatch):
+    connect(env)
+    monkeypatch.setattr(runner, "_MAX_SENT_PICTURES", 2)
+    pdf = {"type": "input_file", "file_data": "data:application/pdf;base64,JVBERi0xLjQ="}
+    image = {"type": "input_image", "image_url": "https://example.test/shot"}
+    doc = {"type": "input_file", "file_url": "https://example.test/doc.pdf"}
+    request = {"model": MODEL, "input": [
+        {"type": "function_call_output", "call_id": "a", "output": [pdf, image]},
+        {"type": "function_call_output", "call_id": "b", "output": [image, doc]}]}
+    assert run(dispatch(env, request, surface="responses")).status_code == 200
+    sent = runs(env)[-1]["stdin"][0]["message"]["content"]
+    assert [b["type"] for b in sent if "source" in b] == ["document", "image"]
+    text = "".join(b.get("text", "") for b in sent)
+    assert "picture" in text and "PDF" in text and "example.test" not in text
+
+
 def test_tool_pdf_keeps_readable_files_and_marks_broken_or_large_ones(env, monkeypatch):
     connect(env)
     monkeypatch.setattr(runner, "_MAX_SENT_IMAGE_BYTES", 32)
@@ -651,7 +735,7 @@ def test_schema_patterns_have_a_deadline_for_answers_and_strict_tools(env, monke
     tool_request = body(tools=[{"type": "function", "function": {
         "name": "lookup", "strict": True, "parameters": schema}}])
     answer_request = body(tools=[], response_format={"type": "json_schema", "json_schema": {
-        "name": "reply", "schema": {"properties": {"answer": {"pattern": ".+"}}}}})
+        "name": "reply", "strict": True, "schema": {"properties": {"answer": {"pattern": ".+"}}}}})
 
     async def check():
         try:
