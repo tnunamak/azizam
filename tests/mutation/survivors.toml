@@ -170,7 +170,7 @@ class = "equivalent"
 reason = "A missing \"basic\" key falls to the .get default at runtime_auth.py:161, \"client\", which is the value the row holds. The default is pinned by test_an_unknown_receipt_detail_falls_back_to_the_least_informative_audience, so the row adds no behaviour."
 
 [[mutant]]
-id = "gateway/speech_voices.py:112:str-const:\"\"->\"XXXX\""
+id = "gateway/speech_voices.py:120:str-const:\"\"->\"XXXX\""
 class = "equivalent"
 reason = "The default is only read when the target is neither listed nor a spelling, and a legacy alias must name one of the two to be listed."
 

@@ -3,6 +3,8 @@
 An engine record may declare ``voices`` (the complete list; an id or ``{id, name, ...}``),
 ``voice_map`` (accepted spelling -> voice id) and ``default_voice``. The speech section may
 declare ``voice_aliases`` (older spelling -> the spelling it means), applied before the map.
+``languages`` lists the language codes an engine speaks (none listed: any), and ``send_language``
+says that it wants the text's language in the request.
 
 A model may be served by an ordered list of engines (a tier). A voice is available on the model
 when some engine of it accepts the voice; the first such engine, in the configured order, serves it.
@@ -48,6 +50,12 @@ def resolve_voice(spec: Mapping[str, Any], aliases: Mapping[str, str], requested
     if not key:
         return str(spec.get("default_voice") or "")
     return None if ids else key
+
+
+def speaks(spec: Mapping[str, Any], language: str | None) -> bool:
+    """Whether the engine speaks this language: True without a language, or when its record has no ``languages``."""
+    languages = spec.get("languages")
+    return not language or not languages or language in {str(code).lower() for code in languages}
 
 
 def _listed(specs: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:

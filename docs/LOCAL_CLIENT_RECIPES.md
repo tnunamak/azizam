@@ -1672,6 +1672,15 @@ no `voices` list takes any voice id. `GET /v1/audio/voices?model=<model>` lists
 exactly the voices that model accepts (without `model`, those of `tts-1`), and
 Try offers the same voices per model.
 
+**Languages are engine data too.** An engine's `languages` lists the codes it
+speaks (`["en", "ar", …]`); without the list it takes any text. For a tier, the
+gateway reads the text's language from its letters (Persian, Urdu, Arabic, Hebrew,
+Greek, Thai, Korean, Japanese, Chinese and a few more; Latin and Cyrillic letters do not tell it) and
+asks only the engines that speak it. A code in the request's `language` wins over the
+letters. When no engine that takes the voice speaks the language, the tier works as without one. An engine with
+`send_language: true` gets the code as `language` in its request. An engine named
+directly is always the one that is asked.
+
 ### Custom voices
 
 Users can create their own voices and use them with the speech route. The request
