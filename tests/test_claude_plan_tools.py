@@ -565,56 +565,56 @@ def test_any_requires_a_call_even_when_the_model_answers_in_words(env):
     run(check())
 
 
-def test_a_pdf_result_continues_with_a_document_instead_of_file_text(env, monkeypatch):
-    import base64
-    from gateway import media_fetch
+@pytest.mark.parametrize("part,kind,url", [
+    ({"type": "image_url", "image_url": {"url": "https://example.test/shot"}}, "image", "https://example.test/shot"),
+    ({"type": "file", "file": {"file_url": "https://example.test/doc.pdf"}}, "document", "https://example.test/doc.pdf"),
+])
+def test_linked_result_uses_transcript_then_resumes_the_same_session(env, part, kind, url):
     connect(env)
-    pdf = base64.b64encode(b"%PDF-1.4 test").decode()
-    picture = _tiny_replay_png(3)
-
-    async def fetch(url, **options):
-        assert options["public_only"] and options["limit"] and options["timeout"]
-        assert url == "https://example.test/shot"
-        return media_fetch.FetchedMedia(base64.b64decode(picture), "shot", "image/png")
-
-    monkeypatch.setattr(media_fetch, "safe_fetch_media", fetch)
 
     async def check():
         try:
             message = body_of(await dispatch(env, body()))["choices"][0]["message"]
             follow = follow_up(message)
-            follow["messages"][-1]["content"] = [
-                {"type": "image_url", "image_url": {"url": "https://example.test/shot"}},
-                {"type": "file", "file": {"file_data": "data:application/pdf;base64," + pdf}}]
+            follow["messages"][-1]["content"] = [part]
             env.scenario(tool_rounds=0)
-            assert (await dispatch(env, follow)).status_code == 200
+            reply = body_of(await dispatch(env, follow))["choices"][0]["message"]
             sent = runs(env)[-1]["stdin"][0]["message"]["content"]
-            assert [(b["type"], b["source"]["data"]) for b in sent if "source" in b] == [
-                ("image", picture), ("document", pdf)]
-            assert pdf not in "".join(b.get("text", "") for b in sent)
+            assert [b for b in sent if "source" in b] == [{"type": kind, "source": {"type": "url", "url": url}}]
             assert not runner.RUNNER._parks
+            follow["messages"] += [reply, {"role": "user", "content": "go on"}]
+            assert (await dispatch(env, follow)).status_code == 200
+            previous, last = runs(env)[-2:]
+            assert last["argv"][last["argv"].index("--resume") + 1] == previous["argv"][previous["argv"].index("--session-id") + 1]
+            assert url not in json.dumps(last["stdin"])
         finally:
             await runner.RUNNER.close_parks()
             await mcp_park.close()
     run(check())
 
 
-def test_a_private_tool_image_is_refused_before_the_run(env):
+def test_a_non_web_tool_address_is_refused_before_the_run(env):
     connect(env)
     request = {"model": MODEL, "input": [{"type": "function_call_output", "call_id": "c",
-               "output": [{"type": "input_image", "image_url": "https://127.0.0.1/private"}]}]}
+               "output": [{"type": "input_image", "image_url": "ftp://example.test/shot"}]}]}
     response = run(dispatch(env, request, surface="responses"))
     assert response.status_code == 400 and body_of(response)["error"]["param"] == "image_url"
     assert not runs(env)
 
 
-def test_invalid_pdf_result_is_refused_before_the_run(env):
+def test_tool_pdf_keeps_readable_files_and_marks_broken_or_large_ones(env, monkeypatch):
     connect(env)
+    monkeypatch.setattr(runner, "_MAX_SENT_IMAGE_BYTES", 32)
+    pdf = "JVBERi0xLjQ="
     request = {"model": MODEL, "input": [{"type": "function_call_output", "call_id": "c",
-               "output": [{"type": "input_file", "file_data": "data:application/pdf;base64,AAAA"}]}]}
+               "output": [{"type": "input_file", "file_data": "data:application/pdf;base64," + data}
+                          for data in (pdf, "AAAA", "JVBERi0x" * 6)]}]}
     response = run(dispatch(env, request, surface="responses"))
-    assert response.status_code == 400 and body_of(response)["error"]["param"] == "file_data"
-    assert not runs(env)
+    assert response.status_code == 200
+    sent = runs(env)[-1]["stdin"][0]["message"]["content"]
+    assert [b["source"]["data"] for b in sent if b["type"] == "document"] == [pdf]
+    text = "".join(b.get("text", "") for b in sent)
+    assert "PDF could not be read" in text and "PDF too large to show" in text and "base64," not in text
 
 
 def test_strict_calls_are_checked_before_any_arguments_reach_the_app(env):

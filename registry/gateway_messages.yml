@@ -150,9 +150,11 @@ tables:
     plan_answer_schema_mismatch: The model did not return an answer that matches the requested JSON schema. Try another model.
     plan_strict_tools_unsupported: Each function with strict set to true needs a unique name and a valid parameters schema.
     plan_strict_tool_mismatch: The model returned arguments that do not match the tool's strict parameters schema. Try another model.
-    plan_invalid_image_url: The gateway could not read image_url as a public picture within the download limits. Send an inline picture instead.
-    plan_invalid_file_url: The gateway could not read file_url as a public PDF within the download limits. Send the PDF in file_data instead.
-    plan_invalid_tool_file: A tool result must supply a PDF in file_data or file_url within the message size limit.
+    plan_invalid_image_url: Send image_url as an HTTP or HTTPS address or an inline picture.
+    plan_invalid_file_url: Send file_url as an HTTP or HTTPS address.
+    plan_image_url_unreadable: The model could not open image_url. Check the address or send an inline picture.
+    plan_file_url_unreadable: The model could not open file_url. Check the address or send the PDF in file_data.
+    plan_media_url_unreadable: The model could not open image_url or file_url. Check the addresses or send the files inline.
     plan_tool_choice_unsupported: Set tool_choice to auto, none, required with at least one tool, or the name of a declared function.
     plan_tool_choice_unmet: The model did not make the call required by tool_choice. Try another model.
     member_origin_forbidden: Use your account page on this gateway to make changes.

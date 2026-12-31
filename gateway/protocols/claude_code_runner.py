@@ -173,11 +173,16 @@ def _user_turn(content: Any, *, param: str) -> tuple[str, str]:
     for part in content:
         if isinstance(part, Mapping) and part.get("type") in _PICTURE_PARTS:
             address = _image_address(part.get("image_url"))
-            if not isinstance(address, str) or not address.strip().lower().startswith(("data:", "https://")):
-                raise _refused_part(part, param=param, why="needs a data URL or an https address")
+            if not isinstance(address, str) or not (address.strip().lower().startswith("data:") or
+                                                    responses_plan.web_address(address.strip())):
+                raise _refused_part(part, param=param, why="needs a data URL or an HTTP or HTTPS address")
             parts.append({"type": "image_url", "image_url": {"url": _utf8(address.strip(), param=param)}})
         elif isinstance(part, Mapping) and part.get("type") in _FILE_PARTS:
             file = part.get("file") if part["type"] == "file" else part
+            if isinstance(file, Mapping) and "file_url" in file:
+                responses_plan.check_media_address(file["file_url"], "file_url")
+                parts.append({"type": "file", "file": {"file_url": _utf8(file["file_url"], param=param)}})
+                continue
             data = file.get("file_data") if isinstance(file, Mapping) else None
             if not isinstance(data, str) or not _PDF.fullmatch(data.strip()):
                 raise RequestError("plan_unsupported_content", "A file must be a PDF, sent as a data URL in file_data.",
@@ -599,8 +604,17 @@ def _replay_picture(part: dict[str, Any], most: int | None = None) -> dict[str, 
     return {"type": _PICTURE_BLOCK, "source": {"type": "base64", "media_type": _REPLAY_IMAGE_TYPES[str(picture.format)], "data": data}}
 
 
-def _pdf_block(url: Any) -> dict[str, Any] | None:
-    match = _PDF.fullmatch(url.strip()) if isinstance(url, str) else None
+def _pdf_block(file: Any) -> dict[str, Any] | None:
+    if not isinstance(file, Mapping):
+        return None
+    if "file_url" in file:
+        if responses_plan.web_address(file["file_url"]):
+            return {"type": "document", "source": {"type": "url", "url": file["file_url"]}}
+        return None
+    url = file.get("file_data")
+    if not isinstance(url, str) or len(url) > _MAX_SENT_IMAGE_BYTES + 128:
+        return None
+    match = _PDF.fullmatch(url.strip())
     if not match:
         return None
     data = "".join(match[1].split())
@@ -610,6 +624,59 @@ def _pdf_block(url: Any) -> dict[str, Any] | None:
     except ValueError:
         return None
     return {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": data}}
+
+
+def _result_block(part: Mapping, *, current: bool) -> dict[str, Any] | None:
+    if part["type"] in _FILE_PARTS:
+        return _pdf_block(part.get("file") if part["type"] == "file" else part)
+    url = _image_address(part.get("image_url"))
+    if responses_plan.web_address(url):
+        return {"type": _PICTURE_BLOCK, "source": {"type": "url", "url": url}}
+    limit = _MAX_ONE_IMAGE_BYTES if current else _MAX_ONE_REPLAY_IMAGE_BYTES
+    if not isinstance(url, str) or len(url) > limit + 128:
+        return None
+    return _replay_picture({"type": "image_url", "image_url": {"url": url}}, limit)
+
+
+def _prepare_results(payload: dict, results: list) -> None:
+    """Keep the original turns for session matching. Replace only damaged attachments in the copy sent now."""
+    remaining, count = _MAX_SENT_IMAGE_BYTES, 0
+    for result in results:
+        content = result[1]
+        parts = content if isinstance(content, list) else [content]
+        for index, part in enumerate(parts):
+            if not isinstance(part, Mapping) or part.get("type") not in (*_FILE_PARTS, *_PICTURE_PARTS):
+                continue
+            payload["media_results"] = len(results)
+            picture = part["type"] in _PICTURE_PARTS
+            if picture:
+                value = _image_address(part.get("image_url"))
+                linked = isinstance(value, str) and not value.lower().startswith("data:")
+                if linked:
+                    responses_plan.check_media_address(value, "image_url")
+            else:
+                file = part.get("file") if part["type"] == "file" else part
+                linked = isinstance(file, Mapping) and "file_url" in file
+                if linked:
+                    responses_plan.check_media_address(file["file_url"], "file_url")
+                value = file.get("file_data") if isinstance(file, Mapping) else None
+            if linked or not picture:
+                # MCP results have no document or URL block.
+                payload["rebuild_results"] = True
+            if linked:
+                continue
+            size = len(value.partition(",")[2]) if isinstance(value, str) else 0
+            too_large = count >= _MAX_SENT_PICTURES or size > remaining or (picture and size > _MAX_ONE_IMAGE_BYTES)
+            block = None if too_large else _result_block(part, current=True)
+            if block is not None and _is_whole_picture(block):
+                count += 1
+                remaining -= size
+                continue
+            name = "picture" if picture else "PDF"
+            reason = "too large to show" if too_large else "could not be read"
+            parts[index] = {"type": "text", "text": f"[{name} {reason}]"}
+            result[1] = parts
+            payload["shown_results"] = results
 
 
 def _result_replay_fragments(text: str, *, current: bool = False) -> list[str | tuple[str, dict[str, Any] | None]]:
@@ -625,28 +692,16 @@ def _result_replay_fragments(text: str, *, current: bool = False) -> list[str | 
     for i, part in enumerate(parts):
         if i:
             fragments.append(", ")
-        image_part = part
-        if isinstance(part, dict) and part.get("type") == "input_image":
-            image_part = {"type": "image_url", "image_url": {"url": _image_address(part.get("image_url"))}}
-        url = None
-        if isinstance(image_part, dict) and image_part.get("type") == "image_url":
-            image_url = image_part.get("image_url")
-            url = image_url.get("url") if isinstance(image_url, dict) else image_url
-        if isinstance(url, str) and url.strip().lower().startswith("data:"):
+        if isinstance(part, dict) and part.get("type") in _PICTURE_PARTS:
             pictures += 1
-            # A very long data URL is already too large to replay; do not decode it.
-            limit = _MAX_ONE_IMAGE_BYTES if current else _MAX_ONE_REPLAY_IMAGE_BYTES
-            block = _replay_picture(image_part, limit) if len(url) <= limit + 128 else None
-            fragments.append((f"picture {pictures}", block))
+            fragments.append((f"picture {pictures}", _result_block(part, current=current)))
         elif isinstance(part, dict) and part.get("type") in _FILE_PARTS:
             files += 1
-            file = part.get("file") if part["type"] == "file" else part
-            block = _pdf_block(file.get("file_data")) if isinstance(file, Mapping) else None
-            fragments.append((f"file {files}", block))
+            fragments.append((f"file {files}", _result_block(part, current=current)))
         else:
             fragments.append(json.dumps(part, sort_keys=True))
     fragments.append("]]" if is_list else "]")
-    # Plain addresses, non-image data, and even formatting stay byte-for-byte as before.
+    # Plain text and untyped data keep their original formatting.
     return fragments if pictures or files else [text]
 
 
@@ -661,7 +716,7 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
             continue
         if part["type"] == "file":
             files += 1
-            fragments.append((f"file {files}", _pdf_block(part["file"]["file_data"])))
+            fragments.append((f"file {files}", _pdf_block(part["file"])))
             continue
         pictures += 1
         address = part["image_url"]["url"]
@@ -670,7 +725,7 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
         if comma and labels[-1] == "base64":  # "DATA:image/PNG;charset=utf-8;BASE64," is a picture too
             address = f"{labels[0]};base64,{data}"
             part = {**part, "image_url": {"url": address}}
-        if address.lower().startswith("https://"):
+        if responses_plan.web_address(address):
             fragments.append((f"picture {pictures}", {"type": _PICTURE_BLOCK, "source": {"type": "url", "url": address}}))
         else:
             fits = len(address) <= _MAX_ONE_IMAGE_BYTES + 128
@@ -678,10 +733,26 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
     return fragments
 
 
-def _addresses(turns: list[tuple[str, str]]) -> list[str]:
-    """The digest of each picture that these turns give by its web address."""
-    return [_picture_digest(part[1]) for role, text in turns if role == _USER_PARTS for part in _user_fragments(text)
-            if isinstance(part, tuple) and part[1] is not None and part[1]["source"]["type"] == "url"]
+def _addresses(turns: list[tuple[str, str]]) -> dict[str, str]:
+    """Only consulted after a download failure. Hash links so the refusal list holds no caller URLs."""
+    addresses = {}
+    for role, text in turns:
+        if role not in (_USER_PARTS, "result"):
+            continue
+        content = json.loads(text) if role == _USER_PARTS else json.loads(text)[1]
+        for part in content if isinstance(content, list) else [content]:
+            if not isinstance(part, Mapping):
+                continue
+            if part.get("type") in _PICTURE_PARTS:
+                field, value = "image_url", _image_address(part.get("image_url"))
+            elif part.get("type") in _FILE_PARTS:
+                file = part.get("file") if part["type"] == "file" else part
+                field, value = "file_url", file.get("file_url") if isinstance(file, Mapping) else None
+            else:
+                continue
+            if responses_plan.web_address(value):
+                addresses[hashlib.sha256(value.encode()).hexdigest()] = field
+    return addresses
 
 
 def _picture_content(block: Mapping[str, Any]) -> str:
@@ -746,13 +817,14 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
     now = [part for part in groups[-1] if isinstance(part, tuple)] if turns[-1][0] == _USER_PARTS else []
     if result_count:
         now = [part for group in groups[-result_count:] for part in group if isinstance(part, tuple)]
+    current = {id(block) for _, block in now}
     most = max(_MAX_REPLAY_PICTURES, len(now))
     remaining = max(_MAX_REPLAY_IMAGE_BYTES, sum(map(_picture_size, now))) if pictures else 0
     for group in reversed(groups):
         for fragment in reversed(group):
             if isinstance(fragment, tuple) and fragment[1] is not None:
                 block = fragment[1]
-                if refused and _picture_digest(block) in refused and not (result_count and fragment in now):
+                if refused and id(block) not in current and _picture_digest(block) in refused:
                     broken.add(id(block))
                     continue
                 size = _picture_size(fragment)
@@ -1035,22 +1107,18 @@ class _Run:
         runner = self._kind.row["runner"]
         deadline = asyncio.get_running_loop().time() + float(runner.get("timeout_seconds") or 600)
         try:
-            if self._continuation:
-                async for item in self._read_run(self._current_plan, deadline):
-                    if isinstance(item, bytes):
-                        yield item
-                return
-            fresh, pictures = False, True
-            # The addresses of older messages, then those of the newest: an old one has more likely died.
-            turns = self._payload["turns"]
-            older, newest = await asyncio.to_thread(lambda: (_addresses(turns[:-1]), _addresses(turns[-1:])))
-            addresses = [found for found in (older, newest) if found]
+            fresh, pictures, retried_links = False, True, False
             while True:
-                attempt = await self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
+                if self._continuation:
+                    attempt = self._current_plan
+                    events = self._read_run(attempt, deadline)
+                else:
+                    attempt = await self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
+                    self._note_start(attempt.resume)
+                    self._attempted.append(attempt)
+                    events = self._one_run(attempt, deadline)
                 outcome = None
-                self._note_start(attempt.resume)
-                self._attempted.append(attempt)
-                async for item in self._one_run(attempt, deadline):
+                async for item in events:
                     if isinstance(item, bytes):
                         yield item
                     else:
@@ -1062,15 +1130,25 @@ class _Run:
                     fresh = True
                 elif outcome == "pictures_refused" and pictures:
                     pictures = False
-                elif outcome == "address_dead" and addresses:
-                    # Perhaps an older one, in the session: a new session, with a mark in the place of each address.
-                    self._runner._refused_pictures.add(attempt.conversation, addresses.pop(0))
-                    fresh = True
+                elif outcome == "address_dead":
+                    turns = self._payload["turns"]
+                    count = self._payload.get("media_results", 1)
+                    older, newest = await asyncio.to_thread(lambda: (_addresses(turns[:-count]), _addresses(turns[-count:])))
+                    if older and not retried_links:
+                        # The service names no URL. Retry once without older links, keeping all new ones intact.
+                        self._runner._refused_pictures.add(attempt.conversation, list(older))
+                        fresh = retried_links = True
+                    else:
+                        fields = set(newest.values())
+                        field = fields.pop() if len(fields) == 1 else "media_url"
+                        yield self._failed(f"plan_{field}_unreadable")
+                        return
                 elif outcome is not None:
                     yield self._failed("runner_session_lost")
                     return
                 else:
                     return
+                self._continuation = False
         finally:
             if epoch == self._epoch:
                 if not self._parked or not self._handed_off:
@@ -1305,8 +1383,7 @@ class _Run:
                     status = event.get("api_error_status")
                     code = error_code or ("rate_limit" if rate_limited else None) or {
                         429: "rate_limit", 401: "authentication_failed", 400: "invalid_request"}.get(status) or "runner_exited"
-                    if status == 400 and not self._opened and not self._continuation \
-                            and _DEAD_ADDRESS.search(str(event.get("result") or "")):
+                    if status == 400 and not self._opened and _DEAD_ADDRESS.search(str(event.get("result") or "")):
                         yield "address_dead"
                         return
                     if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation \
@@ -1403,25 +1480,12 @@ class ClaudeCodeRunner:
     def check_request(self, surface: str, body: Mapping[str, Any], kind: SubscriptionKind, slug: str) -> dict[str, Any]:
         payload = _responses_payload(body) if surface == "responses" else _chat_payload(body)
         turns = list(payload["turns"])
-        result_ids = []
-        has_file = has_image = False
+        results = []
         while turns and turns[-1][0] == "result":
-            call_id, content = json.loads(turns.pop()[1])
-            result_ids.append(call_id)
-            parts = content if isinstance(content, list) else [content]
-            has_file |= any(isinstance(p, Mapping) and p.get("type") in _FILE_PARTS for p in parts)
-            has_image |= any(isinstance(p, Mapping) and p.get("type") in _PICTURE_PARTS for p in parts)
-        if has_file or has_image:
-            # Check the entire current step before handing it to MCP or rebuilding its transcript.
-            result_media = [p for _, text in payload["turns"][-len(result_ids):]
-                            for p in _result_replay_fragments(text, current=True) if isinstance(p, tuple)]
-            if (len(result_media) > _MAX_SENT_PICTURES or sum(map(_picture_size, result_media)) > _MAX_SENT_IMAGE_BYTES
-                    or any(block is None or not _is_whole_picture(block) for _, block in result_media)):
-                code = "plan_invalid_tool_file" if has_file else "plan_invalid_image_url"
-                raise RequestError(code, client_errors.CODE_REASONS[code], param="file_data" if has_file else "image_url")
-            payload["media_results"] = len(result_ids)
-            # MCP has no document block. Send a step containing a PDF through the transcript.
-            payload["document_results"] = has_file
+            results.append(json.loads(turns.pop()[1]))
+        results.reverse()
+        result_ids = [result[0] for result in results]
+        _prepare_results(payload, results)
         call_ids = []
         while turns and turns[-1][0] == "call":
             call_ids.append(json.loads(turns.pop()[1])[0])
@@ -1503,6 +1567,8 @@ class ClaudeCodeRunner:
         # Looked up with find(), before the pause below: meanwhile another request may replace or drop the entry.
         resume_at = self._sessions.last_message(keys[known]) if resume else None
         new = turns[known:]
+        if shown := payload.get("shown_results"):
+            new[-len(shown):] = [("result", json.dumps(result, sort_keys=True)) for result in shown]
         if any(role != "user" for role, _ in new):  # a transcript, or pictures
             # Reading pictures takes up to seconds, and every other request waits for this event loop.
             blocks = await asyncio.to_thread(_transcript_blocks, new, resumed=resume is not None, pictures=pictures,
@@ -1622,7 +1688,7 @@ class ClaudeCodeRunner:
                 if valid and set(ids) < set(park._calls):
                     missing = sorted(set(park._calls) - set(ids))
                     raise RequestError("plan_tool_results_missing", "Missing tool results: " + ", ".join(missing), param="input")
-                if not valid or set(ids) != set(park._calls) or len(ids) != len(set(ids)) or payload.get("document_results"):
+                if not valid or set(ids) != set(park._calls) or len(ids) != len(set(ids)) or payload.get("rebuild_results"):
                     await park._stop()
                     park._discard_unremembered_sessions()
                     continue
@@ -1648,7 +1714,7 @@ class ClaudeCodeRunner:
                 park.started = "continued"
                 park.headers["x-plan-turn-start"] = park.started
                 park._current_plan.turns = list(payload["turns"])
-                for call_id, content in results:
+                for call_id, content in payload.get("shown_results", results):
                     # Responses input_text/input_image parts use the same MCP content contract as Chat.
                     if isinstance(content, list):
                         content = [{"type": "text", "text": p.get("text", "")} if p.get("type") == "input_text" else

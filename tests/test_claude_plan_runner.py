@@ -50,6 +50,8 @@ def _receipts_table():
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
+    from gateway import media_fetch
+    monkeypatch.setattr(media_fetch, "safe_fetch_media", lambda *a, **kw: pytest.fail("plan must read its own links"))
     bin_dir, homes = tmp_path / "bin", tmp_path / "homes"
     bin_dir.mkdir()
     wrapper = bin_dir / "claude"
@@ -386,7 +388,7 @@ def test_required_tool_choice_is_refused_before_anything_runs(env, extra):
 
 @pytest.mark.parametrize("message", [
     {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]},
-    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://example.test/a.png"}}]},
+    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "ftp://example.test/a.png"}}]},
     {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://example.test/a.png"}}] * 21},
     {"role": "system", "content": [{"type": "image_url", "image_url": {"url": "https://example.test/a.png"}}]},
 ])
@@ -552,7 +554,7 @@ def test_rebuilt_picture_results_keep_order_and_original_turn_keys(surface, resu
 @pytest.mark.parametrize("resumed", [False, True])
 def test_rebuilt_plain_results_keep_legacy_blocks_and_bad_data_is_only_a_mark(resumed):
     plain = [{"type": "text", "text": "ordinary"},
-             {"type": "image_url", "image_url": {"url": "https://example.test/picture.png"}}]
+             {"type": "text", "text": "https://example.test/picture.png"}]
     turns = [("user", "look"), ("result", json.dumps(["call1", plain], sort_keys=True))]
     header = ("The conversation went on" if resumed else "The conversation so far") + ", oldest turn first. Go on from the last result."
     texts = [header, *[f"[{role}]\n{text}" for role, text in turns]]
@@ -619,7 +621,7 @@ def _sent(entry):
     return entry["stdin"][0]["message"]["content"]
 
 
-def test_new_tool_pictures_survive_replay_limits_or_fail_as_a_group(env, monkeypatch):
+def test_new_tool_pictures_survive_replay_limits_and_keep_good_siblings(env, monkeypatch):
     connect(env)
     monkeypatch.setattr(claude_code_runner, "_MAX_ONE_REPLAY_IMAGE_BYTES", 1)
     data = _tiny_replay_png(12)
@@ -627,8 +629,13 @@ def test_new_tool_pictures_survive_replay_limits_or_fail_as_a_group(env, monkeyp
     assert [b["source"]["data"] for b in _sent(runs(env)[0]) if b["type"] == "image"] == [data]
     env.scenario(refuse_pictures=True)
     assert _rebuilt_chat(env, data, current=True).status_code >= 400
-    assert _rebuilt_chat(env, data, "!!!", current=True).status_code == 400
-    assert len(runs(env)) == 2
+    env.scenario()
+    monkeypatch.setattr(claude_code_runner, "_MAX_ONE_IMAGE_BYTES", len(data))
+    assert _rebuilt_chat(env, data, "!!!", data * 4, current=True).status_code == 200
+    sent = _sent(runs(env)[-1])
+    assert [b["source"]["data"] for b in sent if b["type"] == "image"] == [data]
+    text = "".join(b.get("text", "") for b in sent)
+    assert "picture could not be read" in text and "picture too large to show" in text and "base64," not in text
 
 
 def test_a_chat_whose_pictures_are_refused_goes_on_once_without_them(env):
@@ -792,11 +799,27 @@ def test_a_chat_goes_on_when_the_address_of_a_picture_has_died(env):
     assert "--resume" not in rebuilt["argv"]
     assert [b["source"]["type"] for b in _sent(rebuilt) if b["type"] == "image"] == ["base64"]  # the other picture stays
     assert "[picture 1 unavailable]" in "".join(b.get("text", "") for b in _sent(rebuilt))
-    # An old and a new address: the old one goes first, then the new one too, and the chat still goes on.
+    # A new address that cannot be opened must be reported, even with an old one in the session.
     chat += [{"role": "assistant", "content": "ok"}, _asked("https://example.test/c.png", "and this?")]
-    assert run(dispatch(env, {"model": MODEL, "messages": chat})).status_code == 200
-    # The same for an address that was dead when it was sent.
-    assert run(dispatch(env, {"model": MODEL, "messages": [_asked("https://example.test/b.png", "look")]})).status_code == 200
+    failed = run(dispatch(env, {"model": MODEL, "messages": chat}))
+    assert failed.status_code == 400 and "image_url" in body_of(failed)["error"]["message"]
+
+
+@pytest.mark.parametrize("part,field,mark", [
+    ({"type": "input_image", "image_url": "https://example.test/a.png"}, "image_url", "picture"),
+    ({"type": "input_file", "file_url": "https://example.test/a.pdf"}, "file_url", "file"),
+])
+def test_dead_tool_address_is_named_now_and_marked_in_history(env, part, field, mark):
+    connect(env)
+    (env.tmp / "bin" / "claude").write_text(_DEAD_ADDRESS_BINARY.format(python=sys.executable, fake=str(FAKE)))
+    items = [{"role": "user", "content": "look"}, {"type": "function_call_output", "call_id": "c", "output": [part]}]
+    request = {"model": MODEL, "input": items}
+    failed = run(dispatch(env, request, surface="responses"))
+    assert failed.status_code == 400 and field in body_of(failed)["error"]["message"]
+    assert "example.test" not in failed.body.decode()
+    items.extend([{"role": "assistant", "content": "ok"}, {"role": "user", "content": "go on"}])
+    assert run(dispatch(env, request, surface="responses")).status_code == 200
+    assert f"[{mark} 1 unavailable]" in "".join(b.get("text", "") for b in _sent(runs(env)[-1]))
 
 
 def test_a_schema_nested_too_deep_is_refused_by_name():
@@ -1635,22 +1658,14 @@ def test_a_broken_file_in_an_old_tool_result_is_a_mark_and_not_its_bytes():
         assert json.loads(said)[0] == "c1" and json.loads(said)[1][1] == {"type": "text", "text": "a"}
 
 
-def test_user_file_url_is_fetched_as_a_pdf_and_non_pdf_bytes_are_refused(env, monkeypatch):
-    from gateway import media_fetch
+def test_user_file_url_is_a_document_and_only_web_addresses_are_sent(env):
     connect(env)
-    url = "https://example.test/report.pdf"
-    data = b"%PDF-1.4"
-
-    async def fetch(address, **options):
-        assert address == url and options["public_only"]
-        return media_fetch.FetchedMedia(data, "report.pdf", "application/pdf")
-
-    monkeypatch.setattr(media_fetch, "safe_fetch_media", fetch)
-    request = {"model": MODEL, "input": [{"role": "user", "content": [{"type": "input_file", "file_url": url}]}]}
+    url = "http://example.test/report.pdf"
+    part = {"type": "input_file", "file_url": url}
+    request = {"model": MODEL, "input": [{"role": "user", "content": [part]}]}
     assert run(dispatch(env, request, surface="responses")).status_code == 200
-    assert _sent(runs(env)[0]) == [{"type": "document", "source": {
-        "type": "base64", "media_type": "application/pdf", "data": base64.b64encode(data).decode()}}]
-    data = b"<html>"
+    assert _sent(runs(env)[0]) == [{"type": "document", "source": {"type": "url", "url": url}}]
+    part["file_url"] = "file:///file.pdf"
     failed = run(dispatch(env, request, surface="responses"))
     assert failed.status_code == 400 and body_of(failed)["error"]["param"] == "file_url"
     assert len(runs(env)) == 1
