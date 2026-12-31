@@ -72,10 +72,10 @@ def _check_responses_request(body: Mapping[str, Any], kind: SubscriptionKind) ->
             for part in parts if isinstance(parts, list) else ():
                 if not isinstance(part, Mapping):
                     continue
-                if part.get("type") == "input_image" and "image_url" in part:
+                if part.get("type") == "input_image" and part.get("image_url") is not None:
                     image = part["image_url"]
                     check_media_address(image.get("url") if isinstance(image, Mapping) else image, "image_url")
-                elif part.get("type") == "input_file" and "file_url" in part:
+                elif part.get("type") == "input_file" and part.get("file_url") is not None:
                     check_media_address(part["file_url"], "file_url")
     return dict(body)
 
@@ -173,7 +173,7 @@ def _user_parts(content: Any) -> list[dict[str, Any]]:
             parts.append({"type": "input_image", "image_url": url})
         elif kind == "file":
             file = part.get("file")
-            if isinstance(file, Mapping) and "file_url" in file:
+            if isinstance(file, Mapping) and file.get("file_url") is not None:
                 check_media_address(file["file_url"], "file_url")
                 parts.append({"type": "input_file", "file_url": file["file_url"]})
                 continue

@@ -179,7 +179,7 @@ def _user_turn(content: Any, *, param: str) -> tuple[str, str]:
             parts.append({"type": "image_url", "image_url": {"url": _utf8(address.strip(), param=param)}})
         elif isinstance(part, Mapping) and part.get("type") in _FILE_PARTS:
             file = part.get("file") if part["type"] == "file" else part
-            if isinstance(file, Mapping) and "file_url" in file:
+            if isinstance(file, Mapping) and file.get("file_url") is not None:
                 responses_plan.check_media_address(file["file_url"], "file_url")
                 parts.append({"type": "file", "file": {"file_url": _utf8(file["file_url"], param=param)}})
                 continue
@@ -604,7 +604,7 @@ def _replay_picture(part: dict[str, Any], most: int | None = None) -> dict[str, 
 def _pdf_block(file: Any) -> dict[str, Any] | None:
     if not isinstance(file, Mapping):
         return None
-    if "file_url" in file:
+    if file.get("file_url") is not None:
         if responses_plan.web_address(file["file_url"]):
             return {"type": "document", "source": {"type": "url", "url": file["file_url"]}}
         return None
@@ -653,7 +653,7 @@ def _prepare_results(payload: dict, results: list) -> None:
                     responses_plan.check_media_address(value, "image_url")
             else:
                 file = part.get("file") if part["type"] == "file" else part
-                linked = isinstance(file, Mapping) and "file_url" in file
+                linked = isinstance(file, Mapping) and file.get("file_url") is not None
                 if linked:
                     responses_plan.check_media_address(file["file_url"], "file_url")
                 value = file.get("file_data") if isinstance(file, Mapping) else None

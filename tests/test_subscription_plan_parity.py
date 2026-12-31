@@ -326,10 +326,14 @@ def test_responses_media_addresses_stay_unchanged_even_in_long_histories(plan, m
              "output": [image, doc] * 11}, {"role": "user", "content": "go on"}]
     send(service, ident, access, "responses", {"model": MODEL, "input": items})
     assert chat.bodies[0]["input"] == items
+    # Some client libraries send every field they know, empty ones as null.
+    items[0]["content"] = [{"type": "input_file", "file_url": None, "file_data": "data:application/pdf;base64,JVBE"},
+                           {"type": "input_image", "image_url": None, "file_id": "file-1"}]
+    assert send(service, ident, access, "responses", {"model": MODEL, "input": items}).status_code == 200
     image["image_url"] = "ftp://example.test/shot"
     failure = send(service, ident, access, "responses", {"model": MODEL, "input": items})
     assert failure.status_code == 400 and "image_url" in json.loads(failure.body)["error"]["message"]
-    assert len(chat.bodies) == 1
+    assert len(chat.bodies) == 2
 
 
 def test_messages_strict_tools_reach_the_plan(plan):

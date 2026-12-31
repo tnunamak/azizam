@@ -735,7 +735,7 @@ def test_a_pdf_goes_to_the_model_and_another_file_is_refused():
         claude_code_runner._check_turns(found, "messages")
         return found
     assert claude_code_runner._responses_payload({"input": [{"role": "user", "content": [
-        {"type": "input_text", "text": "read"}, {"type": "input_file", "file_data": pdf}]}]})["turns"] == turns(pdf)
+        {"type": "input_text", "text": "read"}, {"type": "input_file", "file_url": None, "file_data": pdf}]}]})["turns"] == turns(pdf)
     block = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": pdf.split(",")[1]}}
     assert claude_code_runner._transcript_blocks(turns(pdf), resumed=False) == [{"type": "text", "text": "read"}, block]
     later = claude_code_runner._transcript_blocks([*turns(pdf), ("assistant", "ok"), ("user", "more")], resumed=False)
