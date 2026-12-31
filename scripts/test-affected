@@ -354,6 +354,23 @@ def gh(*args: str) -> str:
     return done.stdout
 
 
+def wait_for(run: str, *, every: float = 15, patience: float = 600) -> dict:
+    """The finished run. A failed question to GitHub is asked again until none was answered for PATIENCE seconds."""
+    answered = time.monotonic()
+    while True:
+        try:
+            state = json.loads(gh("run", "view", run, "--json", "status,jobs"))
+        except SystemExit as error:
+            if time.monotonic() - answered > patience:
+                raise
+            print(f"asking again: {error}", flush=True)
+        else:
+            answered = time.monotonic()
+            if state["status"] == "completed":
+                return state
+        time.sleep(every)
+
+
 def on_github(python: list[list[str]], web: list[str], browser: list[str] = []) -> int:
     commit = git("rev-parse", "HEAD").strip()
     if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}", "--silent"], cwd=ROOT,
@@ -367,11 +384,7 @@ def on_github(python: list[list[str]], web: list[str], browser: list[str] = []) 
     if not found:
         raise SystemExit(f"started, but gh did not name the run: {out}")
     print(f"{len(python)} machine(s) for Python, {len(web)} for the web tests, {len(browser)} for browser journeys: {found[0]}")
-    while True:
-        state = json.loads(gh("run", "view", found[1], "--json", "status,jobs"))
-        if state["status"] == "completed":
-            break
-        time.sleep(5)
+    state = wait_for(found[1])
     wanted = [job for job in state["jobs"] if job["conclusion"] != "skipped"]
     failed = [job for job in wanted if job["conclusion"] != "success"]
     for job in failed:

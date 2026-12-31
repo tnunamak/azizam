@@ -35,11 +35,12 @@ jobs:
           key: hermetic-uv-${{ runner.os }}-py312-${{ hashFiles('tests/requirements-hermetic.lock') }}
 
       - name: Install sandbox tools
-        timeout-minutes: 6   # a machine that hangs here ends soon; the step takes seconds
+        timeout-minutes: 8   # seconds as a rule; a slow package server costs minutes, not the run
+        uses: ./.github/actions/system-tools
+
+      - name: Allow the sandbox
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap iproute2 ffmpeg
           if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
@@ -213,9 +214,8 @@ jobs:
           cache: "npm"
           cache-dependency-path: web/package-lock.json
       - name: Install the video tool the test data needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+        timeout-minutes: 8
+        uses: ./.github/actions/system-tools
       - name: Install gateway dependencies
         run: |
           uv venv venv
