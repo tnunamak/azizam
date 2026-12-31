@@ -83,14 +83,21 @@ def test_the_sentence_says_why_and_since_when(reason, ending):
 
 def test_a_planned_end_is_said_and_given_to_programs_until_it_has_passed():
     ends_at = int(time.time()) + 2 * 3600
-    mark = running(ends_at=ends_at).mark("one")
+    mark = running(ends_at=ends_at, switch_back=True).mark("one")
     assert mark["reason"].startswith("Chat is paused until about ") and mark["reason"].endswith(": Reserved for training.")
     assert mark["retry_after_seconds"] == 3600
     assert datetime.fromisoformat(mark["resumes_at"]).timestamp() == ends_at and mark["resumes_at"].endswith("Z")
-    late = running(ends_at=int(time.time()) - 60).mark("one")
+    late = running(ends_at=int(time.time()) - 60, switch_back=True).mark("one")
     assert "resumes_at" not in late and "until" not in late["reason"] and "It was planned to end by " in late["reason"]
     # An engine whose work is not known is still told truly, without a wrong name.
     assert running().mark("two")["reason"].startswith("This has been paused since ")
+
+
+def test_a_reminder_is_private_to_the_owner():
+    reminder = running(ends_at=int(time.time()) + 7200)
+    mark = reminder.mark("one")
+    assert mark["reason"] == reminder.sentence and mark["reason"].endswith("No end time is set.")
+    assert "resumes_at" not in mark and mark["retry_after_seconds"] == 30
 
 
 def test_a_mode_lies_over_the_owners_marks_and_never_changes_them():
@@ -111,7 +118,7 @@ def _projected(mark):
 
 
 def test_status_and_the_catalogs_say_the_same_sentence():
-    mode = running(ends_at=int(time.time()) + 7200)
+    mode = running(ends_at=int(time.time()) + 7200, switch_back=True)
     held = _projected(mode.mark("one"))
     assert (held.status, held.held, held.message) == ("unavailable", True, mode.sentence)
     said = {"message": mode.sentence, "resumes_at": mode.mark("one")["resumes_at"]}

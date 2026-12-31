@@ -94,7 +94,7 @@ def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path
             "modes": [{"id": mode_id, **mode} for mode_id, mode in
                       sorted(state.effective["modes"].items(), key=lambda item: item[1]["name"].casefold())],
             "running": None if running is None else {
-                "id": running.mode_id, "name": running.name, "sentence": running.sentence,
+                "id": running.mode_id, "run_id": running.run_id, "name": running.name, "sentence": running.sentence,
                 "started_at": running.started_at, "ends_at": running.ends_at,
                 "switch_back": running.switch_back, "engines": keeper.engines_view(running)},
             "revision": state.revision,

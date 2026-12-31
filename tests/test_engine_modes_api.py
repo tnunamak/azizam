@@ -73,6 +73,7 @@ def test_the_end_time_is_a_reminder_unless_the_owner_asks_for_more(rig):
     assert on["ends_at"] == ends_at
     # Pressing it again changes the reminder and does not start the mode over.
     same = send(client, "POST", "/reserved-for-training/start")["running"]
+    assert same["run_id"] == on["run_id"]
     assert (same["started_at"], same["ends_at"], same["switch_back"]) == (on["started_at"], None, False)
     for wrong in ({"switch_back": True}, {"ends_at": ends_at, "switch_back": 1}, {"ends_at": None, "switch_back": True}):
         assert error(client, "POST", "/reserved-for-training/start", wrong, status=400) == "invalid_request"
@@ -100,6 +101,30 @@ def test_a_mode_that_runs_cannot_be_deleted(rig):
 
 def _models(public, key):
     return {row["id"]: row for row in public.get("/v1/models", headers=headers(key)).json()["data"]}
+
+
+def test_only_an_automatic_end_is_promised_to_callers(rig):
+    client, gateway, _, app_id, key = rig
+    song = song_in_library(app_id)
+    send(client, "POST", body=TRAINING, status=201)
+    ends_at = int(time.time()) + 7200
+    with gateway.client() as public:
+        for switch_back in (True, False):
+            on = send(client, "POST", "/reserved-for-training/start", {"ends_at": ends_at, "switch_back": switch_back})["running"]
+            assert on["ends_at"] == ends_at
+            refused = submit(public, key, separate(song))
+            assert refused.status_code == 503
+            message = refused.json()["error"]
+            listed = _models(public, key)["stems-a"]["azizam_availability"]
+            assert message["message"] == listed["message"] == on["sentence"]
+            assert TRAINING["reason"] in message["message"]
+            if switch_back:
+                assert message["resumes_at"] == listed["resumes_at"]
+                assert refused.headers["retry-after"] == "3600"
+            else:
+                assert "resumes_at" not in message and "resumes_at" not in listed
+                assert message["message"].endswith("No end time is set.")
+                assert refused.headers["retry-after"] == "30"
 
 
 def test_the_engine_takes_no_new_work_finishes_what_it_does_and_works_again_afterwards(rig):
