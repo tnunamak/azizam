@@ -28,7 +28,10 @@ def store(tmp_path):
 
 
 def save(path, *, active=None, modes=None):
-    config_fold.change_engine_modes(path, lambda _document: {"modes": modes or {"training": MODE}, "active": active}, OWNER,
+    active = dict(active) if active else None
+    switch_back = active["run_id"] if active and active.pop("switch_back", False) else None
+    config_fold.change_engine_modes(path, lambda _document: {"modes": modes or {"training": MODE}, "active": active,
+                                                             "switch_back": switch_back}, OWNER,
                                     action="engine_mode.start", target_id="training")
 
 
@@ -414,6 +417,23 @@ def test_what_the_owner_changed_at_the_last_moment_stays(engines, store, clock, 
     monkeypatch.setattr(config_fold, "change_engine_modes", owner_first)
     keeper._end(engines.current.read())
     assert engines.current.read().run_id == now_stored.get("run_id", "run-1") and engines.told == 0
+
+
+def test_no_engine_is_stopped_once_the_time_has_come(engines, store, clock):
+    ends_at = int(clock.at) + 10
+    save(store, active=active(ends_at=ends_at, switch_back=True))
+
+    def time_passes():
+        clock.at = ends_at
+    engines.before_stop = time_passes
+    look(engines.keeper(), 3)
+    assert engines.stops == []
+
+
+def test_a_release_that_does_not_know_the_switch_back_keeps_the_mode_as_a_reminder(store):
+    save(store, active=active(ends_at=int(time.time()) + 100, switch_back=True))
+    document = config_fold.engine_modes(store).effective
+    assert set(document["active"]) == {"mode", "run_id", "started_at", "ends_at"} and document["switch_back"] == "run-1"
 
 
 @pytest.mark.parametrize("broken", ["save", "tell"])

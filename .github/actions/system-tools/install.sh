@@ -19,11 +19,12 @@ if compgen -G "$kept/*.deb" >/dev/null && sudo dpkg -i "$kept"/*.deb && works; t
 fi
 
 rm -f "$kept"/*.deb
+sudo dpkg --configure -a
 if ! download 75; then
   echo "::warning::the nearest package server is slow or down; asking the next one"
   sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
   download 240
 fi
-cp "$fetched"/*.deb "$kept"/
+compgen -G "$fetched/*.deb" >/dev/null && cp "$fetched"/*.deb "$kept"/ || true   # none when the machine has them all
 "${apt[@]}" --no-download install "${packages[@]}"
 works

@@ -79,7 +79,7 @@ def running_in(document: Mapping[str, Any]) -> Running | None:
     if mode is None:  # refused on save; a hand-edited store can still hold it
         return None
     return Running(active["mode"], mode["name"], mode["reason"], tuple(mode["engines"]), active["run_id"],
-                   active["started_at"], active.get("ends_at"), active.get("switch_back") is True)
+                   active["started_at"], active.get("ends_at"), document.get("switch_back") == active["run_id"])
 
 
 def mode_problems(section: Mapping[str, Any], _context: Mapping[str, Any]) -> list[layers.Problem]:
@@ -263,7 +263,7 @@ class ModeKeeper:
             now = running_in(document)
             if now is None or now.run_id != running.run_id or not now.due:
                 raise _Moved
-            return {**document, "active": None}
+            return {**document, "active": None, "switch_back": None}
 
         if running is not None and running.due:
             try:
@@ -358,7 +358,7 @@ class ModeKeeper:
             running = self._current.read()
         except Exception:  # noqa: BLE001 - not known to be wanted
             return False
-        return running is not None and running.run_id == self._run_id and engine in running.engines
+        return running is not None and running.run_id == self._run_id and engine in running.engines and not running.due
 
     async def _watch(self, engine: str, row: dict[str, Any]) -> None:
         if row["state"] == NOT_MANAGED:

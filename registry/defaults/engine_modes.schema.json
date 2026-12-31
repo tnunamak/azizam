@@ -24,7 +24,7 @@
       }
     },
     "active": {
-      "description": "The mode that is running, or null. At ends_at (Unix seconds) the mode ends itself if switch_back is true; otherwise the time is only a reminder.",
+      "description": "The mode that is running, or null. At ends_at (Unix seconds) the mode ends itself if switch_back names this run; otherwise the time is only a reminder.",
       "type": ["object", "null"],
       "x-azizam-entry": "atomic",
       "additionalProperties": false,
@@ -33,9 +33,14 @@
         "mode": {"type": "string", "minLength": 1},
         "run_id": {"type": "string", "minLength": 1, "maxLength": 64},
         "started_at": {"type": "integer", "minimum": 0},
-        "ends_at": {"type": ["integer", "null"], "minimum": 0},
-        "switch_back": {"type": "boolean"}
+        "ends_at": {"type": ["integer", "null"], "minimum": 0}
       }
+    },
+    "switch_back": {
+      "description": "The run_id of the run that ends itself at its ends_at, or null. An entry of its own, so that a release that does not know it keeps the running mode, as a reminder.",
+      "type": ["string", "null"],
+      "x-azizam-entry": "atomic",
+      "maxLength": 64
     }
   }
 }

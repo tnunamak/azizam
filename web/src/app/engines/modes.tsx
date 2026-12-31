@@ -64,16 +64,23 @@ export function Modes({
   const take = useTakeModes();
   const makeButton = useRef<HTMLButtonElement | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [ending, setEnding] = useState<EngineMode | RunningMode | null>(null);
+  const [ending, setEnding] = useState<{ mode: EngineMode | RunningMode; revision: string } | null>(null);
   const [deleting, setDeleting] = useState<EngineMode | null>(null);
 
+  const changedMeanwhile = () => {
+    setEnding(null);
+    void refetch();
+    toast.error("The modes changed meanwhile", { description: "Nothing was saved. Look at them again." });
+  };
   const start = useMutation({
-    mutationFn: (mode: EngineMode) => modesApi.start(mode.id),
+    mutationFn: ({ mode, revision }: { mode: EngineMode; revision: string }) => modesApi.start(mode.id, revision),
     onSuccess: take,
-    onError: (error) =>
+    onError: (error) => {
+      if (isConflict(error)) return changedMeanwhile();
       toast.error("The mode could not be turned on", {
         description: modeError(error, "Nothing was changed. Try again."),
-      }),
+      });
+    },
   });
   const normal = useMutation({
     mutationFn: modesApi.normal,
@@ -122,7 +129,7 @@ export function Modes({
           actions={
             owner ? (
               <>
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => setEnding(running)}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setEnding({ mode: running, revision: data.revision })}>
                   {running.ends_at === null ? "Set an end time" : "Change end time"}
                 </Button>
                 <Button size="sm" disabled={busy} onClick={() => normal.mutate()}>
@@ -177,14 +184,14 @@ export function Modes({
                             variant="outline"
                             disabled={busy}
                             aria-label={`Turn on ${mode.name}`}
-                            onClick={() => start.mutate(mode)}
+                            onClick={() => start.mutate({ mode, revision: data.revision })}
                           >
                             Turn on
                           </Button>
                         )}
                         <OverflowMenu label={`Actions for ${mode.name}`}>
                           {on ? null : (
-                            <OverflowMenuItem onSelect={() => setEnding(mode)}>
+                            <OverflowMenuItem onSelect={() => setEnding({ mode, revision: data.revision })}>
                               Turn on with an end time
                             </OverflowMenuItem>
                           )}
@@ -229,7 +236,7 @@ export function Modes({
           onClose={() => setDraft(null)}
         />
       ) : null}
-      {ending ? <EndTimeDialog mode={ending} onClose={() => setEnding(null)} /> : null}
+      {ending ? <EndTimeDialog {...ending} onChanged={changedMeanwhile} onClose={() => setEnding(null)} /> : null}
     </div>
   );
 }
@@ -380,7 +387,18 @@ function fieldTime(at: Date): string {
 }
 
 /** When the mode is to end, and whether it then goes back to normal by itself. */
-function EndTimeDialog({ mode, onClose }: { mode: EngineMode | RunningMode; onClose: () => void }) {
+function EndTimeDialog({
+  mode,
+  revision,
+  onChanged,
+  onClose,
+}: {
+  mode: EngineMode | RunningMode;
+  /** The state the person looked at when they opened this. */
+  revision: string;
+  onChanged: () => void;
+  onClose: () => void;
+}) {
   const take = useTakeModes();
   const on = "started_at" in mode;
   const saved = on && mode.ends_at !== null ? new Date(mode.ends_at * 1000) : null;
@@ -389,12 +407,13 @@ function EndTimeDialog({ mode, onClose }: { mode: EngineMode | RunningMode; onCl
   const [problem, setProblem] = useState<string | null>(null);
   const id = useId();
   const save = useMutation({
-    mutationFn: (endsAt: number | null) => modesApi.start(mode.id, endsAt, endsAt !== null && switchBack),
+    mutationFn: (endsAt: number | null) => modesApi.start(mode.id, revision, endsAt, endsAt !== null && switchBack),
     onSuccess: (next) => {
       take(next);
       onClose();
     },
-    onError: (error) => setProblem(modeError(error, "The end time could not be saved. Try again.")),
+    onError: (error) =>
+      isConflict(error) ? onChanged() : setProblem(modeError(error, "The end time could not be saved. Try again.")),
   });
 
   return (

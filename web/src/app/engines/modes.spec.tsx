@@ -67,7 +67,7 @@ it("turns a mode on with one press and then shows what each engine is doing", as
   mount(answer());
   const start = vi.spyOn(modesApi, "start").mockResolvedValue(answer({ running: running() }));
   await user.click(await screen.findByRole("button", { name: "Turn on Reserved for training" }));
-  expect(start).toHaveBeenCalledExactlyOnceWith("training");
+  expect(start).toHaveBeenCalledExactlyOnceWith("training", "r1");
   const panel = await screen.findByRole("region", { name: "Reserved for training is on" });
   const rows = within(within(panel).getByRole("list", { name: "Engines kept off" })).getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent("Local chatFinishing 2 requests");
@@ -129,15 +129,27 @@ it("goes back to normal by itself at the end time, unless the owner only wants a
   expect(dialog.getByRole("radio", { name: "Go back to normal" })).toBeChecked();
   fireEvent.change(dialog.getByLabelText("End"), { target: { value: "2026-12-29T20:00" } });
   await user.click(dialog.getByRole("button", { name: "Save end time" }));
-  expect(start).toHaveBeenLastCalledWith("training", at, true);
+  expect(start).toHaveBeenLastCalledWith("training", "r1", at, true);
   expect(await screen.findByText(/Goes back to normal by itself at 8:00 PM\./)).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Change end time" }));
   dialog = within(await screen.findByRole("dialog"));
   await user.click(dialog.getByRole("radio", { name: "Only remind me" }));
   await user.click(dialog.getByRole("button", { name: "Save end time" }));
-  expect(start).toHaveBeenLastCalledWith("training", at, false);
+  expect(start).toHaveBeenLastCalledWith("training", "r1", at, false);
   expect(await screen.findByText(/planned until 8:00 PM/)).toBeVisible();
+});
+
+it("does not start a mode again that ended while its end time was open", async () => {
+  const user = userEvent.setup();
+  const list = mount(answer({ running: running({ ends_at: started_at + 3600, switch_back: true }) }));
+  vi.spyOn(modesApi, "start").mockRejectedValue(new ApiError("settings_conflict", "Settings changed elsewhere", 412));
+  await user.click(await screen.findByRole("button", { name: "Change end time" }));
+  list.mockResolvedValue(answer({ revision: "r2" }));
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove end time" }));
+  expect(await screen.findByRole("button", { name: "Turn on Reserved for training" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(toast.error).toHaveBeenCalledWith("The modes changed meanwhile", { description: "Nothing was saved. Look at them again." });
 });
 
 it("says that a mode whose time has come is ending", async () => {

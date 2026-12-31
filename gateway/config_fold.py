@@ -238,7 +238,7 @@ def change_engine_modes(
 ) -> str:
     """Save ``change(document)`` as the new modes document and answer the new revision.
 
-    A document is ``{"modes": {<id>: mode}, "active": running mode or None}``. ``change`` raises to refuse."""
+    A document is ``{"modes": {<id>: mode}, "active": running mode or None, "switch_back": run id or None}``. ``change`` raises to refuse."""
 
     def plan(state: SectionState) -> tuple[dict[str, Any], None]:
         after = change(copy.deepcopy(state.effective))
@@ -246,7 +246,8 @@ def change_engine_modes(
             layers.join_pointer(["modes", key]): after["modes"].get(key, layers.ABSENT)
             for key in {*state.effective["modes"], *after["modes"]}
         }
-        desired["/active"] = layers.ABSENT if after["active"] is None else after["active"]
+        for key in ("active", "switch_back"):
+            desired[f"/{key}"] = layers.ABSENT if after.get(key) is None else after[key]
         return desired, None
 
     _result, outcome = _apply(path, MODES, plan, actor, expected_revision=expected_revision,

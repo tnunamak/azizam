@@ -51,7 +51,7 @@ jobs:
             ~/.tmp/azizam-hermetic-python
           key: small-change-${{ hashFiles('tests/requirements-hermetic.lock') }}
       - name: Install sandbox tools
-        timeout-minutes: 8   # seconds as a rule; a slow package server costs minutes, not the run
+        timeout-minutes: 12   # seconds as a rule; a slow package server costs minutes, not the run
         uses: ./.github/actions/system-tools
       - name: Allow the sandbox
         run: |
@@ -162,7 +162,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install system tools
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./.github/actions/system-tools
       - name: Build
         run: |

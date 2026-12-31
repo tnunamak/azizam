@@ -63,10 +63,10 @@ def _new_id(name: str, modes: Mapping[str, Any]) -> str:
     return mode_id
 
 
-def _end_time(body: Any) -> dict[str, Any]:
+def _end_time(body: Any) -> tuple[int | None, bool]:
     """When the mode is to end, and whether it then ends itself."""
     if body is None or body == {}:
-        return {"ends_at": None}
+        return None, False
     if not isinstance(body, Mapping) or set(body) - {"ends_at", "switch_back"}:
         raise ModeRefused(400, "invalid_request", "Send ends_at, with or without switch_back, or nothing.")
     ends_at, switch_back = body.get("ends_at"), body.get("switch_back", False)
@@ -75,11 +75,11 @@ def _end_time(body: Any) -> dict[str, Any]:
     if ends_at is None:
         if switch_back:
             raise ModeRefused(400, "invalid_request", "switch_back needs a time in ends_at.")
-        return {"ends_at": None}
+        return None, False
     now = time.time()
     if isinstance(ends_at, bool) or not isinstance(ends_at, int) or not now < ends_at < now + _LONGEST_S:
         raise ModeRefused(400, "invalid_request", "ends_at must be a time in the next year, in Unix seconds.")
-    return {"ends_at": ends_at, **({"switch_back": True} if switch_back else {})}
+    return ends_at, switch_back
 
 
 def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path], engines: Callable[[], Mapping[str, Any]],
@@ -181,15 +181,15 @@ def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path
     @router.post("/{mode_id}/start")
     async def start_engine_mode(mode_id: str, request: Request) -> JSONResponse:
         def plan(body: Any):
-            end = _end_time(body)
+            ends_at, switch_back = _end_time(body)
 
             def apply(document: dict[str, Any]) -> dict[str, Any]:
                 known(document, mode_id)
                 active = document["active"]
                 if active is None or active["mode"] != mode_id:
                     active = {"mode": mode_id, "run_id": secrets.token_hex(6), "started_at": int(time.time())}
-                kept = {key: active[key] for key in ("mode", "run_id", "started_at")}
-                document["active"] = {**kept, **end}
+                document["active"] = {**active, "ends_at": ends_at}
+                document["switch_back"] = active["run_id"] if switch_back else None
                 return document
             return apply, "engine_mode.start", mode_id
         return await change(request, plan)
@@ -201,7 +201,7 @@ def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path
                 raise ModeRefused(400, "invalid_request", "Send nothing in the body.")
 
             def apply(document: dict[str, Any]) -> dict[str, Any]:
-                return {**document, "active": None}
+                return {**document, "active": None, "switch_back": None}
             return apply, "engine_mode.normal", "normal"
         return await change(request, plan)
 

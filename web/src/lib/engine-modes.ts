@@ -67,11 +67,12 @@ export const modesApi = {
       headers: { "If-Match": `"${revision}"` },
     }),
   remove: (id: string) => adminFetch<EngineModes>(one(id), { method: "DELETE" }),
-  /** Starting the mode that already runs only sets its end time. */
-  start: (id: string, endsAt: number | null = null, switchBack = false) =>
+  /** Starting the mode that already runs only sets its end time. `revision` as for a change. */
+  start: (id: string, revision: string, endsAt: number | null = null, switchBack = false) =>
     adminFetch<EngineModes>(`${one(id)}/start`, {
       method: "POST",
       body: { ends_at: endsAt, ...(switchBack ? { switch_back: true } : {}) },
+      headers: { "If-Match": `"${revision}"` },
     }),
   normal: () =>
     adminFetch<EngineModes>(`${PATH}/normal`, { method: "POST", body: {} }),

@@ -35,7 +35,7 @@ jobs:
           key: hermetic-uv-${{ runner.os }}-py312-${{ hashFiles('tests/requirements-hermetic.lock') }}
 
       - name: Install sandbox tools
-        timeout-minutes: 8   # seconds as a rule; a slow package server costs minutes, not the run
+        timeout-minutes: 12   # seconds as a rule; a slow package server costs minutes, not the run
         uses: ./.github/actions/system-tools
 
       - name: Allow the sandbox
@@ -214,7 +214,7 @@ jobs:
           cache: "npm"
           cache-dependency-path: web/package-lock.json
       - name: Install the video tool the test data needs
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./.github/actions/system-tools
       - name: Install gateway dependencies
         run: |

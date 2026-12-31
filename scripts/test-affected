@@ -348,7 +348,10 @@ def shares(tests: dict[str, float], machines: int, seconds: float) -> list[list[
 
 
 def gh(*args: str) -> str:
-    done = subprocess.run(["gh", *args], cwd=ROOT, text=True, capture_output=True)
+    try:
+        done = subprocess.run(["gh", *args], cwd=ROOT, text=True, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"gh {args[0]} {args[1]}: no answer for two minutes") from None
     if done.returncode:
         raise SystemExit(f"gh {args[0]} {args[1]}: {done.stderr.strip()[:500]}")
     return done.stdout

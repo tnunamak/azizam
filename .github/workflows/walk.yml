@@ -31,7 +31,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install system tools
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./.github/actions/system-tools
       - name: Install
         run: |

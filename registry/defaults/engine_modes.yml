@@ -2,3 +2,4 @@
 # of use for a while. It lies over the base settings (service_availability) and never changes them.
 modes: {}
 active: null
+switch_back: null
