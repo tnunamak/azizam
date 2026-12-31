@@ -38,7 +38,7 @@ def test_parallel_loop(env):
 
 
 @pytest.mark.parametrize("extra,code", [
-    ({"tool_choice": "required"}, "plan_tool_choice_unsupported"),
+    ({"tool_choice": {"type": "function", "function": {"name": "unknown"}}}, "plan_tool_choice_unsupported"),
     ({"parallel_tool_calls": False}, "plan_parallel_tools_required"),
     ({"tools": [{"type": "web_search"}]}, "plan_tool_type_unsupported"),
     ({"tools": [{"type": "function", "function": {"name": "x", "strict": True}}]}, "plan_strict_tools_unsupported"),
@@ -525,3 +525,41 @@ def test_a_chat_read_again_without_tool_results_says_rebuilt(env, monkeypatch):
     for messages in (hello, [*hello, {"role": "assistant", "content": "answered elsewhere"}, *hello]):
         assert run(dispatch(env, {"model": MODEL, "messages": messages})).status_code == 200
     assert [r.metadata["plan_turn_start"] for r in seen] == ["new", "rebuilt"]
+
+
+def test_named_choice_offers_only_that_function(env):
+    connect(env)
+    request = {"model": MODEL, "input": "look it up", "tools": [
+        {"type": "function", "name": "other"}, {"type": "function", **TOOLS[0]["function"]}],
+        "tool_choice": {"type": "function", "name": "lookup"}}
+
+    async def check():
+        try:
+            reply = body_of(await dispatch(env, request, surface="responses"))
+            assert [item["name"] for item in reply["output"] if item["type"] == "function_call"] == ["lookup"]
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_any_requires_a_call_even_when_the_model_answers_in_words(env):
+    from gateway.protocols import anthropic
+    from tests.test_claude_plan_runner import read_stream
+    connect(env)
+    env.scenario(tool_rounds=0, reply="just words")
+    request = anthropic.messages_request_to_canonical({
+        "model": MODEL, "max_tokens": 100, "messages": body()["messages"],
+        "tools": [{"name": "lookup", "input_schema": {"type": "object"}}], "tool_choice": {"type": "any"}})
+
+    async def check():
+        try:
+            response = await dispatch(env, request)
+            assert response.status_code == 502
+            assert body_of(response)["error"]["code"] == "plan_tool_choice_unmet"
+            stream = await read_stream(await dispatch(env, {**request, "stream": True}))
+            assert "plan_tool_choice_unmet" in stream and "just words" not in stream
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())

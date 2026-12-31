@@ -44,7 +44,7 @@ from PIL import Image
 
 from gateway.protocols import responses_plan, mcp_park
 from gateway.provider_protocols import REQUEST_PROTOCOLS, DiscoveryError, RequestError
-from gateway import transport_budgets
+from gateway import client_errors, transport_budgets
 from gateway.reasoning_efforts import capped_effort
 from gateway.subscription_kinds import Refusal, SubscriptionKind, epoch_of, usage_percent, usage_reset_at
 
@@ -206,8 +206,6 @@ def _text(content: Any, *, param: str) -> str:
 
 def _tools(body: Mapping[str, Any], *, responses: bool = False) -> list[dict]:
     choice = body.get("tool_choice")
-    if choice not in (None, "none", "auto"):
-        raise RequestError("plan_tool_choice_unsupported", "Only auto and none tool choice are supported.", param="tool_choice")
     if body.get("parallel_tool_calls") is False:
         raise RequestError("plan_parallel_tools_required", "Parallel tool calls must be enabled.", param="parallel_tool_calls")
     tools = body.get("tools") or []
@@ -223,7 +221,18 @@ def _tools(body: Mapping[str, Any], *, responses: bool = False) -> list[dict]:
         if function.get("strict") is True:
             raise RequestError("plan_strict_tools_unsupported", "Strict tool schemas are not supported.", param="tools")
         out.append({"type": "function", "function": dict(function)})
-    return [] if choice == "none" else out
+    if choice in (None, "auto", "none"):
+        return [] if choice == "none" else out
+    if choice == "required" and out:
+        return out
+    if isinstance(choice, Mapping) and choice.get("type") == "function":
+        target = choice if responses else choice.get("function")
+        if isinstance(target, Mapping):
+            selected = [tool for tool in out if tool["function"]["name"] == target.get("name")]
+            if len(selected) == 1:
+                return selected
+    code = "plan_tool_choice_unsupported"
+    raise RequestError(code, client_errors.CODE_REASONS[code], param="tool_choice")
 
 
 # The binary answers through a tool of this name when it gets a schema; its result event then holds the JSON as text.
@@ -1160,7 +1169,11 @@ class _Run:
                 if self._park and event_type == "content_block_start" and (raw.get("content_block") or {}).get("type") == "tool_use" \
                         and raw["content_block"].get("name") != _SCHEMA_TOOL:
                     block = raw["content_block"]
-                    name = self._park.to_caller_name(block["name"])
+                    try:
+                        name = self._park.to_caller_name(block["name"])
+                    except KeyError:
+                        yield self._failed("runner_unsafe")
+                        return
                     item = {"type": "function_call", "id": block["id"], "call_id": block["id"], "name": name,
                             "arguments": json.dumps(block["input"]) if block.get("input") else "", "status": "in_progress"}
                     self._blocks[index] = item
@@ -1196,7 +1209,8 @@ class _Run:
                         yield piece
                     return
                 elif raw.get("type") == "content_block_delta" and delta.get("type") == "text_delta" \
-                        and isinstance(delta.get("text"), str) and delta["text"] and not self._payload.get("schema"):
+                        and isinstance(delta.get("text"), str) and delta["text"] and not self._payload.get("schema") \
+                        and not self._payload.get("require_tool"):
                     # With a schema the answer is the JSON of the result event; words before it are no part of it.
                     for piece in self._delta(delta["text"]):
                         yield piece
@@ -1243,6 +1257,10 @@ class _Run:
                         yield "pictures_refused"
                         return
                     yield self._failed(code, usage)
+                    return
+                if self._payload.get("require_tool"):
+                    # Only a completed caller tool_use can satisfy tool_choice. It returns at message_stop above.
+                    yield self._failed("plan_tool_choice_unmet", usage)
                     return
                 if self._payload.get("schema") and not _is_json(event.get("result")):
                     # The model answered in words. The caller asked for JSON: words must not pass for it.
@@ -1337,6 +1355,7 @@ class ClaudeCodeRunner:
                                param="input" if surface == "responses" else "messages")
         _check_turns(payload["turns"], "input" if surface == "responses" else "messages")
         payload["stream"] = bool(body.get("stream"))
+        payload["require_tool"] = body.get("tool_choice") not in (None, "auto", "none")
         return payload
 
     def apply_model_facts(self, surface: str, payload: dict[str, Any], advertised: list[str],
@@ -1376,6 +1395,8 @@ class ClaudeCodeRunner:
     def prepare(self, payload: Mapping[str, Any], kind: SubscriptionKind, namespace: str, slug: str, *,
                 caller: str = "") -> dict[str, Any]:
         system = str(payload.get("system") or "") or str(kind.row["runner"]["default_system_prompt"])
+        if payload.get("require_tool"):
+            system += "\n\nFor this turn, call a tool from the caller MCP server before answering."
         return {**payload, "system": system, "model": slug, "caller": caller}
 
     def turn_state_header(self, kind: SubscriptionKind) -> str | None:

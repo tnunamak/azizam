@@ -146,6 +146,8 @@ tables:
     422: The engine could not process the request.
     429: The engine is busy or limiting requests. Try again later.
   client_code_reasons:
+    plan_tool_choice_unsupported: Set tool_choice to auto, none, required with at least one tool, or the name of a declared function.
+    plan_tool_choice_unmet: The model did not make the call required by tool_choice. Try another model.
     member_origin_forbidden: Use your account page on this gateway to make changes.
     context_length_exceeded: The request is longer than the model's context window.
     plan_unsupported_content: This plan model cannot use a part of the request, for example a picture or a file.
