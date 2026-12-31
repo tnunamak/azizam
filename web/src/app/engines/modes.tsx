@@ -40,7 +40,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "@/lib/toast";
 import { humanCapabilities } from "./engine-groups";
 
-type Draft = { id: string | null; name: string; reason: string; engines: string[] };
+type Draft = { id: string | null; name: string; reason: string; engines: string[]; revision: string };
 type ModeSelection = { mode: EngineMode; revision: string };
 
 function sameSchedule(mode: EngineMode | RunningMode, { modes, running }: EngineModes) {
@@ -78,9 +78,12 @@ export function Modes({
 
   const changedMeanwhile = async (schedule?: EngineMode | RunningMode) => {
     const fresh = await refetch();
-    if (schedule && fresh.isSuccess && sameSchedule(schedule, fresh.data)) {
-      setEnding({ mode: schedule, revision: fresh.data.revision });
-      return;
+    if (schedule) {
+      if (!fresh.isSuccess) return;
+      if (sameSchedule(schedule, fresh.data)) {
+        setEnding({ mode: schedule, revision: fresh.data.revision });
+        return;
+      }
     }
     setEnding(null);
     setDeleting(null);
@@ -136,7 +139,7 @@ export function Modes({
 
   const { modes, running } = data;
   const edit = (mode: EngineMode) =>
-    setDraft({ id: mode.id, name: mode.name, reason: mode.reason, engines: mode.engines });
+    setDraft({ ...mode, revision: data.revision });
 
   return (
     <div className="space-y-6">
@@ -173,7 +176,7 @@ export function Modes({
               ref={makeButton}
               size="sm"
               variant="outline"
-              onClick={() => setDraft({ id: null, name: "", reason: "", engines: [] })}
+              onClick={() => setDraft({ id: null, name: "", reason: "", engines: [], revision: data.revision })}
             >
               Make a mode
             </Button>
@@ -248,9 +251,11 @@ export function Modes({
           start={draft}
           engines={engines}
           engineName={engineName}
-          revision={data.revision}
           on={running !== null && running.id === draft.id}
-          reload={() => void refetch()}
+          reload={async () => {
+            const fresh = await refetch();
+            return fresh.isSuccess ? fresh.data.revision : null;
+          }}
           onClose={() => setDraft(null)}
         />
       ) : null}
@@ -263,7 +268,6 @@ function ModeDialog({
   start,
   engines,
   engineName,
-  revision,
   on,
   reload,
   onClose,
@@ -271,9 +275,8 @@ function ModeDialog({
   start: Draft;
   engines: Service[];
   engineName: (id: string) => string;
-  revision: string;
   on: boolean;
-  reload: () => void;
+  reload: () => Promise<string | null>;
   onClose: () => void;
 }) {
   const take = useTakeModes();
@@ -282,16 +285,17 @@ function ModeDialog({
   const save = useMutation({
     mutationFn: () => {
       const mode = { name: draft.name.trim(), reason: draft.reason.trim(), engines: draft.engines };
-      return draft.id === null ? modesApi.create(mode) : modesApi.update(draft.id, mode, revision);
+      return draft.id === null ? modesApi.create(mode) : modesApi.update(draft.id, mode, draft.revision);
     },
     onSuccess: (next) => {
       take(next);
       toast.success(draft.id === null ? "Mode saved" : "Mode changed");
       onClose();
     },
-    onError: (error) => {
+    onError: async (error) => {
       if (isConflict(error)) {
-        reload();
+        const revision = await reload();
+        if (revision) setDraft((current) => ({ ...current, revision }));
         setProblem("Settings changed somewhere else at the same time. Your changes are still here. Check them and save again.");
       } else {
         setProblem(modeError(error, "The mode could not be saved. Try again."));

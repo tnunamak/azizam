@@ -211,6 +211,22 @@ it.each([true, false])("keeps the typed time after an unrelated change and waits
   expect(start).toHaveBeenLastCalledWith("training", "r2", new Date(2026, 11, 29, 20).getTime() / 1000, false);
 });
 
+it("keeps the typed end time if the modes cannot be read after a conflict", async () => {
+  const user = userEvent.setup();
+  const list = mount(answer({ running: running() }));
+  const start = vi.spyOn(modesApi, "start").mockRejectedValue(conflict);
+  await user.click(await screen.findByRole("button", { name: "Set an end time" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("End"), { target: { value: "2026-12-29T20:00" } });
+  await user.click(dialog.getByRole("radio", { name: "Only remind me" }));
+  list.mockRejectedValue(new Error("offline"));
+  await user.click(dialog.getByRole("button", { name: "Save end time" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Nothing was saved");
+  expect(dialog.getByLabelText("End")).toHaveValue("2026-12-29T20:00");
+  expect(dialog.getByRole("radio", { name: "Only remind me" })).toBeChecked();
+  expect(start).toHaveBeenCalledOnce();
+});
+
 it.each([{ run_id: "run-2" }, { ends_at: started_at + 7200 }, { switch_back: false }])(
   "closes the old end time when the run or its schedule changed (%o)", async (change) => {
     const user = userEvent.setup();
@@ -257,9 +273,10 @@ it("makes a mode from a list of engines, without typing an engine's name", async
   expect(await screen.findByRole("button", { name: "Turn on Reserved for training" })).toBeVisible();
 });
 
-it("keeps the owner's changes when the settings changed meanwhile", async () => {
+it("saves the version the owner opened and waits for confirmation after a conflict", async () => {
   const user = userEvent.setup();
-  const list = mount(answer());
+  const client = new QueryClient();
+  const list = mount(answer(), client);
   const update = vi.spyOn(modesApi, "update")
     .mockRejectedValueOnce(new ApiError("settings_conflict", "Settings changed elsewhere", 412))
     .mockResolvedValueOnce(answer({ revision: "r3" }));
@@ -267,9 +284,12 @@ it("keeps the owner's changes when the settings changed meanwhile", async () => 
   await user.click(await screen.findByRole("menuitem", { name: "Edit mode" }));
   const dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByLabelText("Reason"), " tonight");
+  client.setQueryData(modesKey, answer({ revision: "r2", modes: [{ ...training, name: "Quiet night" }] }));
+  expect(await screen.findByText("Quiet night")).toBeInTheDocument();
   list.mockResolvedValue(answer({ revision: "r2" }));
   await user.click(within(dialog).getByRole("button", { name: "Save mode" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("Your changes are still here");
+  expect(update).toHaveBeenCalledExactlyOnceWith("training", expect.objectContaining({ reason: "Training a voice tonight" }), "r1");
   expect(within(dialog).getByLabelText("Reason")).toHaveValue("Training a voice tonight");
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   await user.click(within(dialog).getByRole("button", { name: "Save mode" }));
