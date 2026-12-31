@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from gateway import client_errors, plan_media, turn_state
+from gateway import client_errors, plan_media, plan_schemas, turn_state
 from gateway.subscription_kinds import Refusal
 from gateway.subscription_oauth import SubscriptionError
 from gateway.provider_protocols import REQUEST_PROTOCOLS, RequestError
@@ -35,6 +35,7 @@ async def prepare_route_request(service, connection_id, protocol_id, slug, *, su
     if surface == "responses":
         dropped -= kind.unsupported_fields
     checked_body = {key: value for key, value in body.items() if key not in dropped}
+    plan_schemas.check_references(checked_body, surface)
     await plan_media.inline_media(checked_body, surface)
     # Validating a tool result can decode a whole picture. Keep that work off the event loop.
     payload = await asyncio.to_thread(protocol.check_request, surface, checked_body, kind, slug)

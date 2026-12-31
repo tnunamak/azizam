@@ -620,7 +620,8 @@ def test_invalid_pdf_result_is_refused_before_the_run(env):
 def test_strict_calls_are_checked_before_any_arguments_reach_the_app(env):
     from tests.test_claude_plan_runner import read_stream
     connect(env)
-    schema = {"type": "object", "properties": {"x": {"const": 0}}, "required": ["x"]}
+    schema = {"type": "object", "$defs": {"zero": {"const": 0}},
+              "properties": {"x": {"$ref": "#/$defs/zero"}}, "required": ["x"]}
     request = body(tools=[{"type": "function", "function": {"name": "lookup", "strict": True, "parameters": schema}}])
 
     async def check():

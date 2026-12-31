@@ -338,3 +338,18 @@ def test_messages_strict_tools_reach_the_plan(plan):
         "tools": [{"name": "lookup", "strict": True, "input_schema": schema}]})
     send(service, ident, access, "chat", request)
     assert chat.bodies[0]["tools"] == [{"type": "function", "name": "lookup", "parameters": schema, "strict": True}]
+
+
+def test_references_stay_local_to_each_plan_schema(plan):
+    service, chat, ident, access = plan
+    schema = {"type": "object", "$defs": {"label": {"type": "string"}},
+              "properties": {"name": {"$ref": "#/$defs/label"}}, "examples": [{"$ref": "literal text"}]}
+    body = {"model": MODEL, "input": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "function", "name": "lookup", "parameters": schema}],
+            "text": {"format": {"type": "json_schema", "name": "reply", "schema": schema}}}
+    assert send(service, ident, access, "responses", body).status_code == 200
+    assert chat.bodies[0]["tools"][0]["parameters"] == chat.bodies[0]["text"]["format"]["schema"] == schema
+    body["tools"][0]["parameters"] = {"type": "object", "properties": {"x": {"$ref": "https://example.test/x"}}}
+    failed = send(service, ident, access, "responses", body)
+    assert failed.status_code == 400 and json.loads(failed.body)["error"]["param"] == "tools[0].parameters"
+    assert len(chat.bodies) == 1

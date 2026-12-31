@@ -260,12 +260,13 @@ _SCHEMA_TOOL = "StructuredOutput"
 _MAX_SCHEMA_BYTES = 100_000  # it travels as one command-line value, which Linux ends at 128 KiB
 
 
-def _is_json(text: Any) -> bool:
+def _matches_schema(text: Any, encoded_schema: str) -> bool:
     try:
-        json.loads(text)
-    except (TypeError, ValueError):
+        schema = json.loads(encoded_schema)
+        answer = json.loads(text, parse_constant=responses_plan._reject_non_json_constant)
+        return jsonschema.validators.validator_for(schema)(schema, registry=Registry()).is_valid(answer)
+    except Exception:  # malformed output or a reference the validator could not resolve
         return False
-    return True
 
 
 def _answer_schema(fmt: Any, *, param: str) -> str | None:
@@ -1321,9 +1322,9 @@ class _Run:
                     # Only a completed caller tool_use can satisfy tool_choice. It returns at message_stop above.
                     yield self._failed("plan_tool_choice_unmet", usage)
                     return
-                if self._payload.get("schema") and not _is_json(event.get("result")):
-                    # The model answered in words. The caller asked for JSON: words must not pass for it.
-                    yield self._failed("runner_exited", usage)
+                if self._payload.get("schema") and not await asyncio.to_thread(
+                        _matches_schema, event.get("result"), self._payload["schema"]):
+                    yield self._failed("plan_answer_schema_mismatch", usage)
                     return
                 pieces = self._delta(event["result"]) if not self._text and isinstance(event.get("result"), str) \
                     and event["result"] else []

@@ -1654,3 +1654,21 @@ def test_user_file_url_is_fetched_as_a_pdf_and_non_pdf_bytes_are_refused(env, mo
     failed = run(dispatch(env, request, surface="responses"))
     assert failed.status_code == 400 and body_of(failed)["error"]["param"] == "file_url"
     assert len(runs(env)) == 1
+
+
+def test_answer_reference_is_checked_before_and_after_the_run(env):
+    connect(env)
+    schema = {"type": "object", "$defs": {"value": {"type": "string"}},
+              "properties": {"answer": {"$ref": "#/$defs/value"}}, "required": ["answer"]}
+    request = {"model": MODEL, "messages": [{"role": "user", "content": "hi"}],
+               "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}}}
+    assert run(dispatch(env, request)).status_code == 200
+    argv = runs(env)[0]["argv"]
+    assert json.loads(argv[argv.index("--json-schema") + 1]) == schema
+    schema["$defs"]["value"] = {"type": "integer"}  # the fake still returns a string
+    failed = run(dispatch(env, request))
+    assert failed.status_code == 502 and body_of(failed)["error"]["code"] == "plan_answer_schema_mismatch"
+    schema["$defs"].clear()
+    invalid = run(dispatch(env, request))
+    assert invalid.status_code == 400 and "$ref" in body_of(invalid)["error"]["message"]
+    assert len(runs(env)) == 2

@@ -146,6 +146,8 @@ tables:
     422: The engine could not process the request.
     429: The engine is busy or limiting requests. Try again later.
   client_code_reasons:
+    plan_invalid_schema_reference: Each $ref must point to a schema within the same document. Check the reference and its definition.
+    plan_answer_schema_mismatch: The model did not return an answer that matches the requested JSON schema. Try another model.
     plan_strict_tools_unsupported: Each function with strict set to true needs a unique name and a valid parameters schema.
     plan_strict_tool_mismatch: The model returned arguments that do not match the tool's strict parameters schema. Try another model.
     plan_invalid_image_url: The gateway could not read image_url as a public picture within the download limits. Send an inline picture instead.
