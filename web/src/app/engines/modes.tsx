@@ -11,6 +11,7 @@ import {
   useEngineModes,
   useTakeModes,
   type EngineMode,
+  type EngineModes,
   type RunningMode,
 } from "@/lib/engine-modes";
 import { ListCard, ListRow } from "@/components/product/list-card";
@@ -40,6 +41,14 @@ import { toast } from "@/lib/toast";
 import { humanCapabilities } from "./engine-groups";
 
 type Draft = { id: string | null; name: string; reason: string; engines: string[] };
+type ModeSelection = { mode: EngineMode; revision: string };
+
+function sameSchedule(mode: EngineMode | RunningMode, { modes, running }: EngineModes) {
+  if (!modes.some((item) => item.id === mode.id)) return false;
+  if (!("started_at" in mode)) return running?.id !== mode.id;
+  return running?.id === mode.id && !!mode.run_id && running.run_id === mode.run_id &&
+    running.ends_at === mode.ends_at && running.switch_back === mode.switch_back;
+}
 
 function joined(names: string[]): string {
   if (names.length < 3) return names.join(" and ");
@@ -65,15 +74,20 @@ export function Modes({
   const makeButton = useRef<HTMLButtonElement | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [ending, setEnding] = useState<{ mode: EngineMode | RunningMode; revision: string } | null>(null);
-  const [deleting, setDeleting] = useState<EngineMode | null>(null);
+  const [deleting, setDeleting] = useState<ModeSelection | null>(null);
 
-  const changedMeanwhile = () => {
+  const changedMeanwhile = async (schedule?: EngineMode | RunningMode) => {
+    const fresh = await refetch();
+    if (schedule && fresh.isSuccess && sameSchedule(schedule, fresh.data)) {
+      setEnding({ mode: schedule, revision: fresh.data.revision });
+      return;
+    }
     setEnding(null);
-    void refetch();
+    setDeleting(null);
     toast.error("The modes changed meanwhile", { description: "Nothing was saved. Look at them again." });
   };
   const start = useMutation({
-    mutationFn: ({ mode, revision }: { mode: EngineMode; revision: string }) => modesApi.start(mode.id, revision),
+    mutationFn: ({ mode, revision }: ModeSelection) => modesApi.start(mode.id, revision),
     onSuccess: take,
     onError: (error) => {
       if (isConflict(error)) return changedMeanwhile();
@@ -88,21 +102,25 @@ export function Modes({
       take(next);
       toast.success("Back to normal", { description: "Engines start again when someone needs them." });
     },
-    onError: (error) =>
+    onError: (error) => {
+      if (isConflict(error)) return changedMeanwhile();
       toast.error("Could not go back to normal", {
         description: modeError(error, "The mode is still on. Try again."),
-      }),
+      });
+    },
   });
   const remove = useMutation({
-    mutationFn: (mode: EngineMode) => modesApi.remove(mode.id),
+    mutationFn: ({ mode, revision }: ModeSelection) => modesApi.remove(mode.id, revision),
     onSuccess: (next) => {
       take(next);
       toast.success("Mode deleted");
     },
-    onError: (error) =>
+    onError: (error) => {
+      if (isConflict(error)) return changedMeanwhile();
       toast.error("The mode could not be deleted", {
         description: modeError(error, "Try again."),
-      }),
+      });
+    },
   });
   const busy = start.isPending || normal.isPending;
 
@@ -132,7 +150,7 @@ export function Modes({
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => setEnding({ mode: running, revision: data.revision })}>
                   {running.ends_at === null ? "Set an end time" : "Change end time"}
                 </Button>
-                <Button size="sm" disabled={busy} onClick={() => normal.mutate()}>
+                <Button size="sm" disabled={busy} onClick={() => normal.mutate(data.revision)}>
                   Back to normal
                 </Button>
               </>
@@ -199,7 +217,7 @@ export function Modes({
                           {on ? null : (
                             <>
                               <OverflowMenuSeparator />
-                              <OverflowMenuItem danger onSelect={() => setDeleting(mode)}>
+                              <OverflowMenuItem danger onSelect={() => setDeleting({ mode, revision: data.revision })}>
                                 Delete mode
                               </OverflowMenuItem>
                             </>
@@ -218,7 +236,7 @@ export function Modes({
       </section>
       <ConfirmDialog
         open={Boolean(deleting)}
-        title={`Delete ${deleting?.name ?? "mode"}?`}
+        title={`Delete ${deleting?.mode.name ?? "mode"}?`}
         description="The engines themselves are not changed."
         confirmLabel="Delete mode"
         fallbackFocus={() => [makeButton.current]}
@@ -396,7 +414,7 @@ function EndTimeDialog({
   mode: EngineMode | RunningMode;
   /** The state the person looked at when they opened this. */
   revision: string;
-  onChanged: () => void;
+  onChanged: (mode: EngineMode | RunningMode) => Promise<void>;
   onClose: () => void;
 }) {
   const take = useTakeModes();
@@ -412,8 +430,14 @@ function EndTimeDialog({
       take(next);
       onClose();
     },
-    onError: (error) =>
-      isConflict(error) ? onChanged() : setProblem(modeError(error, "The end time could not be saved. Try again.")),
+    onError: async (error) => {
+      if (isConflict(error)) {
+        await onChanged(mode);
+        setProblem("The modes changed meanwhile. Nothing was saved. Check the time and try again.");
+      } else {
+        setProblem(modeError(error, "The end time could not be saved. Try again."));
+      }
+    },
   });
 
   return (

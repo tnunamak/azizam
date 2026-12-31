@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError, type Service } from "@/lib/api";
-import { modesApi, type EngineModes, type RunningMode } from "@/lib/engine-modes";
+import * as api from "@/lib/api";
+import { modesApi, modesKey, type EngineModes, type RunningMode } from "@/lib/engine-modes";
 import { Modes } from "./modes";
 
 const viewer = vi.hoisted(() => ({ admin: true, role: "owner" }));
@@ -26,6 +27,7 @@ const today = new Date(2026, 11, 29, 12);
 const started_at = Math.floor(today.getTime() / 1000) - 600;
 const running = (over: Partial<RunningMode> = {}): RunningMode => ({
   id: "training",
+  run_id: "run-1",
   name: "Reserved for training",
   sentence: "The owner has kept this out of use since 9:40 PM: Training a voice.",
   started_at,
@@ -38,12 +40,12 @@ const running = (over: Partial<RunningMode> = {}): RunningMode => ({
 });
 const answer = (over: Partial<EngineModes> = {}): EngineModes => ({ modes: [training], running: null, revision: "r1", ...over });
 
-function mount(first: EngineModes | Error) {
+function mount(first: EngineModes | Error, client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })) {
   const list = vi.spyOn(modesApi, "list");
   if (first instanceof Error) list.mockRejectedValue(first);
   else list.mockResolvedValue(first);
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
+    <QueryClientProvider client={client}>
       <Modes engines={engines} engineName={(id) => names.get(id) ?? id} />
     </QueryClientProvider>,
   );
@@ -84,6 +86,40 @@ it("goes back to normal with one press", async () => {
   expect(normal).toHaveBeenCalledOnce();
   await waitFor(() => expect(screen.queryByText("Reserved for training is on")).toBeNull());
   expect(screen.getByRole("button", { name: "Turn on Reserved for training" })).toBeEnabled();
+});
+
+const conflict = new ApiError("settings_conflict", "Settings changed elsewhere", 412);
+
+it("only ends the run the owner saw and reloads if it changed", async () => {
+  const user = userEvent.setup();
+  const list = mount(answer({ running: running() }));
+  const send = vi.spyOn(api, "adminFetch").mockRejectedValue(conflict);
+  const back = await screen.findByRole("button", { name: "Back to normal" });
+  list.mockResolvedValue(answer({ revision: "r2", running: running({ name: "Quiet night" }) }));
+  await user.click(back);
+  expect(send).toHaveBeenCalledExactlyOnceWith("/admin/api/engine-modes/normal",
+    expect.objectContaining({ method: "POST", headers: { "If-Match": '"r1"' } }));
+  expect(await screen.findByText("Quiet night is on")).toBeVisible();
+  expect(toast.error).toHaveBeenCalledWith("The modes changed meanwhile", expect.anything());
+});
+
+it("deletes only the version in the confirmation even if the list refreshes underneath", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  const list = mount(answer(), client);
+  const send = vi.spyOn(api, "adminFetch").mockRejectedValue(conflict);
+  await user.click(await screen.findByRole("button", { name: "Actions for Reserved for training" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete mode" }));
+  const dialog = await screen.findByRole("dialog");
+  client.setQueryData(modesKey, answer({ revision: "r2", modes: [{ ...training, name: "Quiet night" }] }));
+  expect(await screen.findByText("Quiet night")).toBeInTheDocument();
+  list.mockResolvedValue(answer({ revision: "r3", modes: [] }));
+  await user.click(within(dialog).getByRole("button", { name: "Delete mode" }));
+  expect(send).toHaveBeenCalledExactlyOnceWith("/admin/api/engine-modes/training",
+    { method: "DELETE", headers: { "If-Match": '"r1"' } });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText(/Keep some engines out of use/)).toBeVisible();
+  expect(toast.error).toHaveBeenCalledWith("The modes changed meanwhile", expect.anything());
 });
 
 it("keeps the mode on the page and says so when going back fails", async () => {
@@ -152,9 +188,57 @@ it("does not start a mode again that ended while its end time was open", async (
   expect(toast.error).toHaveBeenCalledWith("The modes changed meanwhile", { description: "Nothing was saved. Look at them again." });
 });
 
-it("says that a mode whose time has come is ending", async () => {
-  mount(answer({ running: running({ ends_at: started_at + 60, switch_back: true }) }));
+it.each([true, false])("keeps the typed time after an unrelated change and waits for another press (on=%s)", async (on) => {
+  const user = userEvent.setup();
+  const current = on ? running() : null;
+  const list = mount(answer({ running: current }));
+  const start = vi.spyOn(modesApi, "start").mockRejectedValueOnce(conflict).mockResolvedValueOnce(answer());
+  if (on) await user.click(await screen.findByRole("button", { name: "Set an end time" }));
+  else {
+    await user.click(await screen.findByRole("button", { name: "Actions for Reserved for training" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Turn on with an end time" }));
+  }
+  const dialog = within(await screen.findByRole("dialog"));
+  const save = dialog.getByRole("button", { name: on ? "Save end time" : "Turn on" });
+  fireEvent.change(dialog.getByLabelText("End"), { target: { value: "2026-12-29T20:00" } });
+  await user.click(dialog.getByRole("radio", { name: "Only remind me" }));
+  list.mockResolvedValue(answer({ revision: "r2", running: current }));
+  await user.click(save);
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Nothing was saved");
+  expect(dialog.getByLabelText("End")).toHaveValue("2026-12-29T20:00");
+  expect(start).toHaveBeenCalledOnce();
+  await user.click(save);
+  expect(start).toHaveBeenLastCalledWith("training", "r2", new Date(2026, 11, 29, 20).getTime() / 1000, false);
+});
+
+it.each([{ run_id: "run-2" }, { ends_at: started_at + 7200 }, { switch_back: false }])(
+  "closes the old end time when the run or its schedule changed (%o)", async (change) => {
+    const user = userEvent.setup();
+    const current = running({ ends_at: started_at + 3600, switch_back: true });
+    const list = mount(answer({ running: current }));
+    const start = vi.spyOn(modesApi, "start").mockRejectedValue(conflict);
+    await user.click(await screen.findByRole("button", { name: "Change end time" }));
+    list.mockResolvedValue(answer({ revision: "r2", running: { ...current, ...change } }));
+    await user.click(screen.getByRole("button", { name: "Save end time" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(start).toHaveBeenCalledOnce();
+  },
+);
+
+it("includes the date and year for a switch back in the new year", async () => {
+  const ends_at = new Date(2027, 0, 1, 1).getTime() / 1000;
+  mount(answer({ running: running({ ends_at, switch_back: true }) }));
+  expect(await screen.findByText(/Goes back to normal by itself at Jan 1, 2027, 1:00 AM/)).toBeVisible();
+});
+
+it("explains how to end the mode by hand if it stays on for a minute", async () => {
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(today);
+  mount(answer({ running: running({ ends_at: today.getTime() / 1000, switch_back: true }) }));
   expect(await screen.findByText("The end time has come. Going back to normal.")).toBeVisible();
+  act(() => { vi.advanceTimersByTime(60_000); });
+  expect(screen.getByText(/still on.*Back to normal/)).toBeVisible();
 });
 
 it("makes a mode from a list of engines, without typing an engine's name", async () => {

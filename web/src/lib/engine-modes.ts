@@ -35,6 +35,7 @@ export interface ModeEngine {
 
 export interface RunningMode {
   id: string;
+  run_id?: string;
   name: string;
   /** What people and apps read while an engine is out of use. */
   sentence: string;
@@ -66,7 +67,8 @@ export const modesApi = {
       body: mode,
       headers: { "If-Match": `"${revision}"` },
     }),
-  remove: (id: string) => adminFetch<EngineModes>(one(id), { method: "DELETE" }),
+  remove: (id: string, revision: string) =>
+    adminFetch<EngineModes>(one(id), { method: "DELETE", headers: { "If-Match": `"${revision}"` } }),
   /** Starting the mode that already runs only sets its end time. `revision` as for a change. */
   start: (id: string, revision: string, endsAt: number | null = null, switchBack = false) =>
     adminFetch<EngineModes>(`${one(id)}/start`, {
@@ -74,8 +76,8 @@ export const modesApi = {
       body: { ends_at: endsAt, ...(switchBack ? { switch_back: true } : {}) },
       headers: { "If-Match": `"${revision}"` },
     }),
-  normal: () =>
-    adminFetch<EngineModes>(`${PATH}/normal`, { method: "POST", body: {} }),
+  normal: (revision: string) =>
+    adminFetch<EngineModes>(`${PATH}/normal`, { method: "POST", body: {}, headers: { "If-Match": `"${revision}"` } }),
 };
 
 const MOVING = new Set(["finishing", "stopping", "releasing_memory"]);
@@ -123,7 +125,8 @@ export function modeError(error: unknown, fallback: string): string {
 export function clockWords(seconds: number, now = Date.now()): string {
   const at = new Date(seconds * 1000);
   const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return at.toDateString() === new Date(now).toDateString()
-    ? time
-    : `${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+  const today = new Date(now);
+  if (at.toDateString() === today.toDateString()) return time;
+  const year = at.getFullYear() === today.getFullYear() ? undefined : "numeric";
+  return `${at.toLocaleDateString("en-US", { month: "short", day: "numeric", year })}, ${time}`;
 }
