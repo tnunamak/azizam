@@ -74,7 +74,12 @@ def test_the_chosen_tests_are_shared_out_once_each_and_evenly(command):
     ([], 1),
 ])
 def test_only_a_run_in_which_every_machine_passed_is_a_pass(command, monkeypatch, capsys, jobs, code):
-    monkeypatch.setattr(command.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""))
+    def run(args, **kwargs):
+        # The commit check and any failed job logs.
+        assert args[0] == "gh" and kwargs.get("timeout") == 120
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(command.subprocess, "run", run)
     rows = [{"name": name, "conclusion": conclusion, "databaseId": 1} for name, conclusion in jobs]
     monkeypatch.setattr(command, "gh", lambda *args: "https://example.invalid/runs/7\n" if args[0] == "workflow"
                         else json.dumps({"status": "completed", "jobs": rows}))
@@ -87,6 +92,15 @@ def test_a_commit_that_github_does_not_have_is_refused(command, monkeypatch):
     monkeypatch.setattr(command.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 1, "", ""))
     with pytest.raises(SystemExit, match="push it"):
         command.on_github([["a"]], [])
+
+
+def test_a_stalled_test_map_lookup_explains_the_timeout(command, monkeypatch):
+    def stalled(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout"))
+
+    monkeypatch.setattr(command.subprocess, "run", stalled)
+    with pytest.raises(SystemExit, match="no answer for two minutes"):
+        command.map_runs()
 
 
 def test_a_map_of_a_commit_that_head_does_not_contain_is_refused(command, monkeypatch):
@@ -226,6 +240,7 @@ def fake_gh(command, monkeypatch, worktree):
     def run(args, **kwargs):
         if args[0] != "gh":
             return real_run(args, **kwargs)
+        assert kwargs.get("timeout") == 120
         if args[1] == "api" and "/actions/artifacts?" in args[-1]:
             body = [{"artifacts": artifacts}]
         elif args[1] == "api" and "/actions/runs/" in args[-1]:

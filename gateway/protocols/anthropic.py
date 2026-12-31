@@ -196,7 +196,7 @@ def estimate_count_tokens(body: dict[str, Any]) -> dict[str, Any]:
             files = [p for p in content if isinstance(p, dict) and p.get("type") == "file"]
             rest = [p for p in content if not (isinstance(p, dict) and p.get("type") in ("image_url", "file"))]
             total_chars += _IMAGE_CHARS * len(images)
-            total_chars += sum(_IMAGE_CHARS * max(1, len(p["file"]["file_data"]) // _PDF_PAGE_CHARS) for p in files)
+            total_chars += sum(_IMAGE_CHARS * max(1, len(p["file"].get("file_data", "")) // _PDF_PAGE_CHARS) for p in files)
             total_chars += len(json.dumps(rest, separators=(",", ":"), sort_keys=True))
         else:
             total_chars += len(
@@ -344,7 +344,7 @@ def messages_request_to_canonical(
             raise AnthropicTranslationError("'output_config.format.schema' must be an object")
         canonical["response_format"] = {
             "type": "json_schema",
-            "json_schema": {"name": "output_format", "schema": schema},
+            "json_schema": {"name": "output_format", "schema": schema, "strict": True},
         }
 
     return canonical
@@ -1080,9 +1080,8 @@ def _anthropic_tool_result_to_openai(
     raw = block.get("content")
     failed = block.get("is_error") is True
     content: str | list[dict[str, Any]]
-    if isinstance(raw, list) and any(_carries_image(b) for b in raw):
-        # A screenshot or other image result keeps its image: the same
-        # text and image_url parts a Chat caller sends in a tool message.
+    if isinstance(raw, list) and any(_carries_media(b) for b in raw):
+        # Keep the same ordered text, picture and file parts a Chat caller sends.
         content = _tool_result_parts(raw, index, block_index)
         if failed:
             content.insert(0, {"type": "text", "text": "Error"})
@@ -1116,7 +1115,7 @@ def _tool_result_parts(
             image = _anthropic_image_to_openai(block, index, block_index)
             parts.append(image)
         elif isinstance(block, dict) and block.get("type") == "document":
-            parts.extend(_document_parts(block, f"{where}[{i}]", images=True))
+            parts.extend(_document_parts(block, f"{where}[{i}]", images=True, files=True))
         elif isinstance(block, dict) and block.get("type") == "search_result":
             parts.append({"type": "text", "text": _search_result_text(block, f"{where}[{i}]")})
         else:
@@ -1125,15 +1124,17 @@ def _tool_result_parts(
     return parts
 
 
-def _carries_image(block: Any) -> bool:
-    """An image block, or a content-source document that holds one."""
+def _carries_media(block: Any) -> bool:
+    """A picture, a PDF, or a content-source document with pictures."""
     if not isinstance(block, dict):
         return False
     if block.get("type") == "image":
         return True
     source = block.get("source")
+    if block.get("type") == "document" and isinstance(source, dict) and source.get("type") in ("base64", "url"):
+        return True
     return (block.get("type") == "document" and isinstance(source, dict) and source.get("type") == "content"
-            and isinstance(source.get("content"), list) and any(_carries_image(b) for b in source["content"]))
+            and isinstance(source.get("content"), list) and any(_carries_media(b) for b in source["content"]))
 
 
 def _search_result_text(block: dict[str, Any], where: str) -> str:
@@ -1157,8 +1158,8 @@ def _search_result_text(block: dict[str, Any], where: str) -> str:
 def _document_parts(block: dict[str, Any], where: str, *, images: bool, files: bool = False) -> list[dict[str, Any]]:
     """A text- or content-source document as Chat parts: its text, and its images where images are allowed.
 
-    A title comes first as "Title: <title>". Where files are allowed, a PDF (base64) is the file part a Chat caller
-    sends; a model that cannot read files refuses it later, by name. A url or file source stays refused with its path.
+    A title comes first as "Title: <title>". Where files are allowed, a PDF (base64 or URL) is the file part a Chat caller
+    sends. A model that cannot read files refuses it later, by name.
     """
     source = block.get("source")
     kind = source.get("type") if isinstance(source, dict) else None
@@ -1166,12 +1167,14 @@ def _document_parts(block: dict[str, Any], where: str, *, images: bool, files: b
     if title is not None and not isinstance(title, str):
         raise AnthropicTranslationError(f"{where}.title must be a string")
     heading = f"Title: {title}" if title else ""
-    if files and kind == "base64" and source.get("media_type") == "application/pdf":
-        data = source.get("data")
+    if files and ((kind == "base64" and source.get("media_type") == "application/pdf") or kind == "url"):
+        field = "url" if kind == "url" else "data"
+        data = source.get(field)
         if not isinstance(data, str) or not data:
-            raise AnthropicTranslationError(f"{where}.source.data is required")
+            raise AnthropicTranslationError(f"{where}.source.{field} is required")
         name = title or "document"
-        pdf = {"filename": name if name.lower().endswith(".pdf") else f"{name}.pdf", "file_data": f"data:application/pdf;base64,{data}"}
+        pdf = {"filename": name if name.lower().endswith(".pdf") else f"{name}.pdf"}
+        pdf["file_" + field] = data if kind == "url" else f"data:application/pdf;base64,{data}"
         return [*([{"type": "text", "text": heading}] if heading else []), {"type": "file", "file": pdf}]
     if kind == "text":
         data = source.get("data")
@@ -1247,6 +1250,7 @@ def _translate_tool_decl(tool: Any) -> dict[str, Any]:
             "name": name,
             "description": description,
             "parameters": schema,
+            **({"strict": tool["strict"]} if "strict" in tool else {}),
         },
     }
 

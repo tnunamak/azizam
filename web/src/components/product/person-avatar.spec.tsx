@@ -121,20 +121,21 @@ describe("generated avatars", () => {
 });
 
 describe("initials", () => {
-  it.each([
-    ["Mira Chen", "M"],
-    ["mira", "M"],
-    ["  ", "?"],
-    ["", "?"],
-    ["Émile Zola", "É"],
-    ["éclair", "É"],
-    ["李小龍", "李"],
-    ["  ada lovelace", "A"],
-    ["123 Main", "1"],
-    ["@@@", "?"],
-    ["@sam", "S"],
-  ] as const)("%j is %j", (name, expected) => {
-    expect(getAvatarInitials(name)).toBe(expected);
+  it("come from the first letter or digit of the name", () => {
+    const names = [
+      ["Mira Chen", "M"],
+      ["mira", "M"],
+      ["  ", "?"],
+      ["", "?"],
+      ["Émile Zola", "É"],
+      ["éclair", "É"],
+      ["李小龍", "李"],
+      ["  ada lovelace", "A"],
+      ["123 Main", "1"],
+      ["@@@", "?"],
+      ["@sam", "S"],
+    ] as const;
+    expect(names.map(([name]) => [name, getAvatarInitials(name)])).toEqual(names.map((row) => [...row]));
   });
 });
 

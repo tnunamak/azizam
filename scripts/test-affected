@@ -82,6 +82,15 @@ def git(*args: str) -> str:
                           capture_output=True).stdout
 
 
+def run_gh(*args: str) -> subprocess.CompletedProcess[str]:
+    """Bound every GitHub request, including those where a failed command has a fallback."""
+    try:
+        return subprocess.run(["gh", *args], cwd=ROOT, text=True, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        command = "api" if args[0] == "api" else " ".join(args[:2])
+        raise SystemExit(f"gh {command}: no answer for two minutes") from None
+
+
 def changed_files(base: str) -> list[str]:
     merge_base = git("merge-base", base, "HEAD").strip()
     names = git("diff", "--name-only", "--no-renames", f"{merge_base}..HEAD")
@@ -181,9 +190,7 @@ def affected_python_tests(changed: list[str]) -> list[str] | None:
 
 def map_runs() -> dict[str, list[int]]:
     """Find actual maps, not runs of a set of chosen tests."""
-    done = subprocess.run(["gh", "api", "--paginate", "--slurp",
-                           "repos/{owner}/{repo}/actions/artifacts?name=test-map&per_page=100"],
-                          cwd=ROOT, text=True, capture_output=True)
+    done = run_gh("api", "--paginate", "--slurp", "repos/{owner}/{repo}/actions/artifacts?name=test-map&per_page=100")
     if done.returncode:
         print(f"cannot ask GitHub for a newer test map: {done.stderr.strip()[:200]}")
         return {}
@@ -211,8 +218,7 @@ def is_ancestor(commit: str, descendant: str = "HEAD") -> bool:
 
 def recorded_run(run_id: int, commit: str) -> bool:
     """Check the workflow and its successful completion before using an artifact."""
-    done = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}"],
-                          cwd=ROOT, text=True, capture_output=True)
+    done = run_gh("api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}")
     if done.returncode:
         return False
     try:
@@ -260,8 +266,7 @@ def fetched_map() -> Path | None:
             CACHE.mkdir(parents=True, exist_ok=True)
             target = CACHE / f"test-map-{commit}.json.gz"
             with tempfile.TemporaryDirectory(prefix="fetch-", dir=CACHE) as directory:
-                fetch = subprocess.run(["gh", "run", "download", str(run_id), "--name", "test-map", "--dir",
-                                        directory], cwd=ROOT, text=True, capture_output=True)
+                fetch = run_gh("run", "download", str(run_id), "--name", "test-map", "--dir", directory)
                 source = Path(directory) / "test-map.json.gz"
                 # A dispatch can name a different checkout than the branch it runs on.
                 if fetch.returncode or not map_matches(source, commit):
@@ -348,10 +353,7 @@ def shares(tests: dict[str, float], machines: int, seconds: float) -> list[list[
 
 
 def gh(*args: str) -> str:
-    try:
-        done = subprocess.run(["gh", *args], cwd=ROOT, text=True, capture_output=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        raise SystemExit(f"gh {args[0]} {args[1]}: no answer for two minutes") from None
+    done = run_gh(*args)
     if done.returncode:
         raise SystemExit(f"gh {args[0]} {args[1]}: {done.stderr.strip()[:500]}")
     return done.stdout
@@ -376,8 +378,7 @@ def wait_for(run: str, *, every: float = 15, patience: float = 600) -> dict:
 
 def on_github(python: list[list[str]], web: list[str], browser: list[str] = []) -> int:
     commit = git("rev-parse", "HEAD").strip()
-    if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}", "--silent"], cwd=ROOT,
-                      capture_output=True).returncode:
+    if run_gh("api", f"repos/{{owner}}/{{repo}}/commits/{commit}", "--silent").returncode:
         raise SystemExit(f"GitHub does not have {commit[:9]}: push it to a branch first")
     started = time.monotonic()
     out = gh("workflow", "run", WORKFLOW, "-f", f"commit={commit}",
@@ -392,8 +393,7 @@ def on_github(python: list[list[str]], web: list[str], browser: list[str] = []) 
     failed = [job for job in wanted if job["conclusion"] != "success"]
     for job in failed:
         print(f"--- {job['name']}: {job['conclusion']}")
-        log = subprocess.run(["gh", "run", "view", found[1], "--job", str(job["databaseId"]), "--log-failed"], cwd=ROOT,
-                             text=True, capture_output=True).stdout
+        log = run_gh("run", "view", found[1], "--job", str(job["databaseId"]), "--log-failed").stdout
         lines = [re.sub(r"^[^\t]*\t[^\t]*\t\S+ |(?:\x1b|\^\[)\[[0-9;]*m", "", line) for line in log.splitlines()]
         said = [line for line in lines if re.match(r"\s*(FAILED|ERROR|FAIL|E  )\b|\s*\d+\) \[|.*error TS\d|.*(\d+ (passed|failed)|##\[error\])", line)]
         print("\n".join(line[:240] for line in said[-40:]))

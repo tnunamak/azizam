@@ -271,7 +271,7 @@ for (const [width, scheme] of LOOKS) {
     })) as { modes: { id: string; name: string }[] };
     const mode = made.modes.find((item) => item.name === "Film evening")!.id;
     try {
-      await owner.send("POST", `/admin/api/engine-modes/${mode}/start`, { ends_at: Math.floor(Date.now() / 1000) + 7200 });
+      await owner.send("POST", `/admin/api/engine-modes/${mode}/start`, { ends_at: Math.floor(Date.now() / 1000) + 7200, switch_back: true });
       await look(member.page, width, scheme);
       for (const [name, address] of [["home", "/"], ["status", "/status/"], ["models", "/models/"]] as const) {
         await member.page.goto(address);

@@ -41,10 +41,11 @@ from typing import Any, TYPE_CHECKING
 
 import jsonschema
 from PIL import Image
+from referencing import Registry
 
 from gateway.protocols import responses_plan, mcp_park
 from gateway.provider_protocols import REQUEST_PROTOCOLS, DiscoveryError, RequestError
-from gateway import transport_budgets
+from gateway import client_errors, plan_schemas, transport_budgets
 from gateway.reasoning_efforts import capped_effort
 from gateway.subscription_kinds import Refusal, SubscriptionKind, epoch_of, usage_percent, usage_reset_at
 
@@ -172,11 +173,16 @@ def _user_turn(content: Any, *, param: str) -> tuple[str, str]:
     for part in content:
         if isinstance(part, Mapping) and part.get("type") in _PICTURE_PARTS:
             address = _image_address(part.get("image_url"))
-            if not isinstance(address, str) or not address.strip().lower().startswith(("data:", "https://")):
-                raise _refused_part(part, param=param, why="needs a data URL or an https address")
+            if not isinstance(address, str) or not (address.strip().lower().startswith("data:") or
+                                                    responses_plan.web_address(address.strip())):
+                raise _refused_part(part, param=param, why="needs a data URL or an HTTP or HTTPS address")
             parts.append({"type": "image_url", "image_url": {"url": _utf8(address.strip(), param=param)}})
         elif isinstance(part, Mapping) and part.get("type") in _FILE_PARTS:
             file = part.get("file") if part["type"] == "file" else part
+            if isinstance(file, Mapping) and file.get("file_url") is not None:
+                responses_plan.check_media_address(file["file_url"], "file_url")
+                parts.append({"type": "file", "file": {"file_url": _utf8(file["file_url"], param=param)}})
+                continue
             data = file.get("file_data") if isinstance(file, Mapping) else None
             if not isinstance(data, str) or not _PDF.fullmatch(data.strip()):
                 raise RequestError("plan_unsupported_content", "A file must be a PDF, sent as a data URL in file_data.",
@@ -204,10 +210,16 @@ def _text(content: Any, *, param: str) -> str:
     raise RequestError("plan_unsupported_content", "Message content must be text.", param=param)
 
 
+def _named_tool(choice: Any, *, responses: bool) -> str | None:
+    if isinstance(choice, Mapping) and choice.get("type") == "function":
+        target = choice if responses else choice.get("function")
+        if isinstance(target, Mapping) and isinstance(target.get("name"), str):
+            return target["name"]
+    return None
+
+
 def _tools(body: Mapping[str, Any], *, responses: bool = False) -> list[dict]:
     choice = body.get("tool_choice")
-    if choice not in (None, "none", "auto"):
-        raise RequestError("plan_tool_choice_unsupported", "Only auto and none tool choice are supported.", param="tool_choice")
     if body.get("parallel_tool_calls") is False:
         raise RequestError("plan_parallel_tools_required", "Parallel tool calls must be enabled.", param="parallel_tool_calls")
     tools = body.get("tools") or []
@@ -220,10 +232,37 @@ def _tools(body: Mapping[str, Any], *, responses: bool = False) -> list[dict]:
         function = {k: v for k, v in tool.items() if k != "type"} if responses else tool.get("function")
         if not isinstance(function, Mapping) or not isinstance(function.get("name"), str) or not function["name"]:
             raise RequestError("plan_tool_type_unsupported", "A function needs a name.", param="tools")
-        if function.get("strict") is True:
-            raise RequestError("plan_strict_tools_unsupported", "Strict tool schemas are not supported.", param="tools")
         out.append({"type": "function", "function": dict(function)})
-    return [] if choice == "none" else out
+    if choice in (None, "auto", "none"):
+        return [] if choice == "none" else out
+    if choice == "required" and out:
+        return out
+    name = _named_tool(choice, responses=responses)
+    if name and sum(tool["function"]["name"] == name for tool in out) == 1:
+        return out
+    code = "plan_tool_choice_unsupported"
+    raise RequestError(code, client_errors.CODE_REASONS[code], param="tool_choice")
+
+
+def _strict_validators(tools: list[dict]) -> dict:
+    """The client offers inputSchema, but only the gateway sees the arguments before an app can run them."""
+    functions = [tool["function"] for tool in tools]
+    validators = {}
+    for function in functions:
+        if function.get("strict") is not True:
+            continue
+        name, schema = function["name"], function.get("parameters")
+        try:
+            if not isinstance(schema, Mapping) or sum(f["name"] == name for f in functions) != 1:
+                raise ValueError
+            validator = jsonschema.validators.validator_for(schema)
+            validator.check_schema(schema)
+            # An empty registry resolves in-document references and never retrieves another document.
+            validators[name] = validator(schema, registry=Registry())
+        except Exception:  # caller-controlled schema depth, dialect and types
+            code = "plan_strict_tools_unsupported"
+            raise RequestError(code, client_errors.CODE_REASONS[code], param="tools") from None
+    return validators
 
 
 # The binary answers through a tool of this name when it gets a schema; its result event then holds the JSON as text.
@@ -231,21 +270,20 @@ _SCHEMA_TOOL = "StructuredOutput"
 _MAX_SCHEMA_BYTES = 100_000  # it travels as one command-line value, which Linux ends at 128 KiB
 
 
-def _is_json(text: Any) -> bool:
-    try:
-        json.loads(text)
-    except (TypeError, ValueError):
-        return False
-    return True
+def _validate_answer(text: Any, encoded_schema: str, strict: bool) -> None:
+    answer = json.loads(text, parse_constant=responses_plan._reject_non_json_constant)
+    if strict:
+        schema = json.loads(encoded_schema)
+        plan_schemas.validate(jsonschema.validators.validator_for(schema)(schema, registry=Registry()), answer)
 
 
-def _answer_schema(fmt: Any, *, param: str) -> str | None:
-    """The JSON schema the answer must follow, as text; None for a text answer. Both request forms name it alike."""
+def _answer_schema(fmt: Any, *, param: str) -> tuple[str | None, bool]:
+    """The schema to send to the client and whether the caller requires an exact match."""
     kind = fmt.get("type") if isinstance(fmt, Mapping) else None
     if fmt is None or kind == "text":
-        return None
+        return None, False
     if kind == "json_object":
-        return '{"type":"object"}'
+        return '{"type":"object"}', False
     held = fmt.get("json_schema", fmt) if kind == "json_schema" else None
     schema = held.get("schema") if isinstance(held, Mapping) else None
     if not isinstance(schema, Mapping):
@@ -260,7 +298,7 @@ def _answer_schema(fmt: Any, *, param: str) -> str | None:
     if len(text) > _MAX_SCHEMA_BYTES:
         raise RequestError("plan_unsupported_parameter", f"The schema is longer than {_MAX_SCHEMA_BYTES} characters.",
                            param=param)
-    return text
+    return text, held.get("strict") is True
 
 
 def _call_turn(call_id, name, arguments):
@@ -296,7 +334,7 @@ def _chat_payload(body: Mapping[str, Any]) -> dict[str, Any]:
     tools = _tools(body)
     if body.get("n") not in (None, 1):
         raise RequestError("plan_unsupported_parameter", "n must be 1 for this plan model.", param="n")
-    schema = _answer_schema(body.get("response_format"), param="response_format")
+    schema, strict_answer = _answer_schema(body.get("response_format"), param="response_format")
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise RequestError("plan_input_required", "messages must be a non-empty list.", param="messages")
@@ -315,7 +353,7 @@ def _chat_payload(body: Mapping[str, Any]) -> dict[str, Any]:
             turns.append(_call_turn(call.get("id"), function.get("name"), function.get("arguments")))
     effort = body.get("reasoning_effort")
     return {"system": "\n\n".join(system), "turns": turns, "effort": effort if isinstance(effort, str) and effort else None, "tools": tools, "affinity": body.get("prompt_cache_key"),
-            "schema": schema}
+            "schema": schema, "strict_answer": strict_answer}
 
 
 def _responses_payload(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -328,7 +366,7 @@ def _responses_payload(body: Mapping[str, Any]) -> dict[str, Any]:
     text = body.get("text")
     if text is not None and (not isinstance(text, Mapping) or set(text) - {"format"}):
         raise RequestError("plan_unsupported_parameter", "Only text.format is supported for this plan model.", param="text")
-    schema = _answer_schema((text or {}).get("format"), param="text")
+    schema, strict_answer = _answer_schema((text or {}).get("format"), param="text")
     system: list[str] = []
     instructions = body.get("instructions")
     if instructions is not None:
@@ -359,7 +397,7 @@ def _responses_payload(body: Mapping[str, Any]) -> dict[str, Any]:
         raise RequestError("plan_unsupported_reasoning_effort", "reasoning must be an object.", param="reasoning")
     effort = (reasoning or {}).get("effort")
     return {"system": "\n\n".join(system), "turns": turns, "effort": effort if isinstance(effort, str) and effort else None, "tools": tools, "affinity": body.get("prompt_cache_key"),
-            "schema": schema}
+            "schema": schema, "strict_answer": strict_answer}
 
 
 def _check_turns(turns: list[tuple[str, str]], param: str) -> None:
@@ -569,8 +607,84 @@ def _replay_picture(part: dict[str, Any], most: int | None = None) -> dict[str, 
     return {"type": _PICTURE_BLOCK, "source": {"type": "base64", "media_type": _REPLAY_IMAGE_TYPES[str(picture.format)], "data": data}}
 
 
-def _result_replay_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
-    """Keep the original JSON text except for typed data-URL pictures, which become numbered marks."""
+def _pdf_block(file: Any) -> dict[str, Any] | None:
+    if not isinstance(file, Mapping):
+        return None
+    if file.get("file_url") is not None:
+        if responses_plan.web_address(file["file_url"]):
+            return {"type": "document", "source": {"type": "url", "url": file["file_url"]}}
+        return None
+    url = file.get("file_data")
+    if not isinstance(url, str) or len(url) > _MAX_SENT_IMAGE_BYTES + 128:
+        return None
+    match = _PDF.fullmatch(url.strip())
+    if not match:
+        return None
+    data = "".join(match[1].split())
+    try:
+        if not base64.b64decode(data, validate=True).startswith(b"%PDF-"):
+            return None
+    except ValueError:
+        return None
+    return {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": data}}
+
+
+def _result_block(part: Mapping, *, current: bool) -> dict[str, Any] | None:
+    if part["type"] in _FILE_PARTS:
+        return _pdf_block(part.get("file") if part["type"] == "file" else part)
+    url = _image_address(part.get("image_url"))
+    if responses_plan.web_address(url):
+        return {"type": _PICTURE_BLOCK, "source": {"type": "url", "url": url}}
+    limit = _MAX_ONE_IMAGE_BYTES if current else _MAX_ONE_REPLAY_IMAGE_BYTES
+    if not isinstance(url, str) or len(url) > limit + 128:
+        return None
+    return _replay_picture({"type": "image_url", "image_url": {"url": url}}, limit)
+
+
+def _prepare_results(payload: dict, results: list) -> None:
+    """Keep the original turns for session matching. Replace only damaged attachments in the copy sent now."""
+    remaining, count = _MAX_SENT_IMAGE_BYTES, 0
+    for result in results:
+        content = result[1]
+        parts = content if isinstance(content, list) else [content]
+        for index, part in enumerate(parts):
+            if not isinstance(part, Mapping) or part.get("type") not in (*_FILE_PARTS, *_PICTURE_PARTS):
+                continue
+            payload["media_results"] = len(results)
+            picture = part["type"] in _PICTURE_PARTS
+            if picture:
+                value = _image_address(part.get("image_url"))
+                linked = isinstance(value, str) and not value.lower().startswith("data:")
+                if linked:
+                    responses_plan.check_media_address(value, "image_url")
+            else:
+                file = part.get("file") if part["type"] == "file" else part
+                linked = isinstance(file, Mapping) and file.get("file_url") is not None
+                if linked:
+                    responses_plan.check_media_address(file["file_url"], "file_url")
+                value = file.get("file_data") if isinstance(file, Mapping) else None
+            if linked or not picture:
+                # MCP results have no document or URL block.
+                payload["rebuild_results"] = True
+            size = 0 if linked or not isinstance(value, str) else len(value) - value.find(",") - 1
+            too_many = count >= _MAX_SENT_PICTURES
+            too_large = too_many or size > remaining or (picture and size > _MAX_ONE_IMAGE_BYTES)
+            block = None if too_large else _result_block(part, current=True)
+            if block is not None and _is_whole_picture(block):
+                count += 1
+                remaining -= size
+                continue
+            name = "picture" if picture else "PDF"
+            reason = "too large to show" if too_large else "could not be read"
+            if too_many:
+                reason = "not shown: too many attachments"
+            parts[index] = {"type": "text", "text": f"[{name} {reason}]"}
+            result[1] = parts
+            payload["shown_results"] = results
+
+
+def _result_replay_fragments(text: str, *, current: bool = False) -> list[str | tuple[str, dict[str, Any] | None]]:
+    """Keep the result JSON around typed pictures and PDF documents, in their original order."""
     try:
         call_id, content = json.loads(text)
     except (ValueError, TypeError):
@@ -582,25 +696,16 @@ def _result_replay_fragments(text: str) -> list[str | tuple[str, dict[str, Any] 
     for i, part in enumerate(parts):
         if i:
             fragments.append(", ")
-        image_part = part
-        if isinstance(part, dict) and part.get("type") == "input_image":
-            image_part = {"type": "image_url", "image_url": {"url": _image_address(part.get("image_url"))}}
-        url = None
-        if isinstance(image_part, dict) and image_part.get("type") == "image_url":
-            image_url = image_part.get("image_url")
-            url = image_url.get("url") if isinstance(image_url, dict) else image_url
-        if isinstance(url, str) and url.strip().lower().startswith("data:"):
+        if isinstance(part, dict) and part.get("type") in _PICTURE_PARTS:
             pictures += 1
-            # A very long data URL is already too large to replay; do not decode it.
-            block = _replay_picture(image_part) if len(url) <= _MAX_ONE_REPLAY_IMAGE_BYTES + 128 else None
-            fragments.append((f"picture {pictures}", block))
+            fragments.append((f"picture {pictures}", _result_block(part, current=current)))
         elif isinstance(part, dict) and part.get("type") in _FILE_PARTS:
             files += 1
-            fragments.append(json.dumps(mcp_park.FILE_MARK))
+            fragments.append((f"file {files}", _result_block(part, current=current)))
         else:
             fragments.append(json.dumps(part, sort_keys=True))
     fragments.append("]]" if is_list else "]")
-    # Plain addresses, non-image data, and even formatting stay byte-for-byte as before.
+    # Plain text and untyped data keep their original formatting.
     return fragments if pictures or files else [text]
 
 
@@ -615,13 +720,7 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
             continue
         if part["type"] == "file":
             files += 1
-            data = "".join(part["file"]["file_data"].split(",", 1)[1].split())
-            try:
-                whole = base64.b64decode(data, validate=True).startswith(b"%PDF-")
-            except ValueError:
-                whole = False
-            fragments.append((f"file {files}", {"type": "document", "source": {
-                "type": "base64", "media_type": "application/pdf", "data": data}} if whole else None))
+            fragments.append((f"file {files}", _pdf_block(part["file"])))
             continue
         pictures += 1
         address = part["image_url"]["url"]
@@ -630,7 +729,7 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
         if comma and labels[-1] == "base64":  # "DATA:image/PNG;charset=utf-8;BASE64," is a picture too
             address = f"{labels[0]};base64,{data}"
             part = {**part, "image_url": {"url": address}}
-        if address.lower().startswith("https://"):
+        if responses_plan.web_address(address):
             fragments.append((f"picture {pictures}", {"type": _PICTURE_BLOCK, "source": {"type": "url", "url": address}}))
         else:
             fits = len(address) <= _MAX_ONE_IMAGE_BYTES + 128
@@ -638,10 +737,26 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
     return fragments
 
 
-def _addresses(turns: list[tuple[str, str]]) -> list[str]:
-    """The digest of each picture that these turns give by its web address."""
-    return [_picture_digest(part[1]) for role, text in turns if role == _USER_PARTS for part in _user_fragments(text)
-            if isinstance(part, tuple) and part[1] is not None and part[1]["source"]["type"] == "url"]
+def _addresses(turns: list[tuple[str, str]]) -> dict[str, str]:
+    """Only consulted after a download failure. Hash links so the refusal list holds no caller URLs."""
+    addresses = {}
+    for role, text in turns:
+        if role not in (_USER_PARTS, "result"):
+            continue
+        content = json.loads(text) if role == _USER_PARTS else json.loads(text)[1]
+        for part in content if isinstance(content, list) else [content]:
+            if not isinstance(part, Mapping):
+                continue
+            if part.get("type") in _PICTURE_PARTS:
+                field, value = "image_url", _image_address(part.get("image_url"))
+            elif part.get("type") in _FILE_PARTS:
+                file = part.get("file") if part["type"] == "file" else part
+                field, value = "file_url", file.get("file_url") if isinstance(file, Mapping) else None
+            else:
+                continue
+            if responses_plan.web_address(value):
+                addresses[hashlib.sha256(value.encode()).hexdigest()] = field
+    return addresses
 
 
 def _picture_content(block: Mapping[str, Any]) -> str:
@@ -684,7 +799,7 @@ class _RefusedPictures:
         self._entries.clear()
 
 
-def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures: bool = True,
+def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures: bool = True, result_count: int = 0,
                        refused: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Rebuild only unheld turns; text-only block boundaries stay unchanged for cache reuse. Without ``pictures`` each
     one is only its mark, and so is one whose content is in ``refused``. New user messages alone are sent as they are,
@@ -693,8 +808,9 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
     start = "The conversation went on" if resumed else "The conversation so far"
     ask = "Go on from the last result." if turns[-1][0] == "result" else "Answer the last user turn."
     groups: list[list[str | tuple[str, dict[str, Any] | None]]] = [[] if plain else [f"{start}, oldest turn first. {ask}"]]
-    for role, text in turns:
-        fragments = (_result_replay_fragments(text) if role == "result" else _user_fragments(text) if role == _USER_PARTS
+    for index, (role, text) in enumerate(turns):
+        fragments = (_result_replay_fragments(text, current=index >= len(turns) - result_count) if role == "result"
+                     else _user_fragments(text) if role == _USER_PARTS
                      else [text])
         groups.append(fragments if plain else [f"[{'user' if role in _USER_ROLES else role}]\n", *fragments])
     # Keep the newest pictures which fit both budgets, without moving a picture away from its mark.
@@ -703,13 +819,16 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
     read = 0
     # The message to answer now was checked against its own, wider limits: all of its pictures go.
     now = [part for part in groups[-1] if isinstance(part, tuple)] if turns[-1][0] == _USER_PARTS else []
+    if result_count:
+        now = [part for group in groups[-result_count:] for part in group if isinstance(part, tuple)]
+    current = {id(block) for _, block in now}
     most = max(_MAX_REPLAY_PICTURES, len(now))
     remaining = max(_MAX_REPLAY_IMAGE_BYTES, sum(map(_picture_size, now))) if pictures else 0
     for group in reversed(groups):
         for fragment in reversed(group):
             if isinstance(fragment, tuple) and fragment[1] is not None:
                 block = fragment[1]
-                if refused and _picture_digest(block) in refused:
+                if refused and id(block) not in current and _picture_digest(block) in refused:
                     broken.add(id(block))
                     continue
                 size = _picture_size(fragment)
@@ -992,22 +1111,18 @@ class _Run:
         runner = self._kind.row["runner"]
         deadline = asyncio.get_running_loop().time() + float(runner.get("timeout_seconds") or 600)
         try:
-            if self._continuation:
-                async for item in self._read_run(self._current_plan, deadline):
-                    if isinstance(item, bytes):
-                        yield item
-                return
-            fresh, pictures = False, True
-            # The addresses of older messages, then those of the newest: an old one has more likely died.
-            turns = self._payload["turns"]
-            older, newest = await asyncio.to_thread(lambda: (_addresses(turns[:-1]), _addresses(turns[-1:])))
-            addresses = [found for found in (older, newest) if found]
+            fresh, pictures, retried_links = False, True, False
             while True:
-                attempt = await self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
+                if self._continuation:
+                    attempt = self._current_plan
+                    events = self._read_run(attempt, deadline)
+                else:
+                    attempt = await self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
+                    self._note_start(attempt.resume)
+                    self._attempted.append(attempt)
+                    events = self._one_run(attempt, deadline)
                 outcome = None
-                self._note_start(attempt.resume)
-                self._attempted.append(attempt)
-                async for item in self._one_run(attempt, deadline):
+                async for item in events:
                     if isinstance(item, bytes):
                         yield item
                     else:
@@ -1019,15 +1134,25 @@ class _Run:
                     fresh = True
                 elif outcome == "pictures_refused" and pictures:
                     pictures = False
-                elif outcome == "address_dead" and addresses:
-                    # Perhaps an older one, in the session: a new session, with a mark in the place of each address.
-                    self._runner._refused_pictures.add(attempt.conversation, addresses.pop(0))
-                    fresh = True
+                elif outcome == "address_dead":
+                    turns = self._payload["turns"]
+                    count = self._payload.get("media_results", 1)
+                    older, newest = await asyncio.to_thread(lambda: (_addresses(turns[:-count]), _addresses(turns[-count:])))
+                    if older and not retried_links:
+                        # The service names no URL. Retry once without older links, keeping all new ones intact.
+                        self._runner._refused_pictures.add(attempt.conversation, list(older))
+                        fresh = retried_links = True
+                    else:
+                        fields = set(newest.values())
+                        field = fields.pop() if len(fields) == 1 else "media_url"
+                        yield self._failed(f"plan_{field}_unreadable")
+                        return
                 elif outcome is not None:
                     yield self._failed("runner_session_lost")
                     return
                 else:
                     return
+                self._continuation = False
         finally:
             if epoch == self._epoch:
                 if not self._parked or not self._handed_off:
@@ -1048,6 +1173,14 @@ class _Run:
             if attempt.home is not None and not self._runner._sessions.holds(attempt.session_id):
                 _delete_session_file(attempt.home, attempt.session_id)
         self._attempted.clear()
+
+    def _tool_instruction(self) -> dict[str, str] | None:
+        """One step only. Name the tool as the model sees it, including any MCP alias."""
+        if not self._payload.get("require_tool"):
+            return None
+        name = self._payload.get("named_tool")
+        target = "only " + self._park.to_mcp_name(name) if name else "a tool from the caller MCP server"
+        return {"type": "text", "text": f"For this turn, call {target} before answering."}
 
     async def _one_run(self, plan: "_Plan", deadline: float):
         handle = self._credential.value
@@ -1081,7 +1214,9 @@ class _Run:
                                   "--system-prompt-file", str(self._prompt_file), "--session-id", plan.session_id,
                                   *(("--resume", plan.resume, "--fork-session") if plan.resume else ()),
                                   *(("--resume-session-at", plan.resume_at) if plan.resume_at else ()))
-            message = {"type": "user", "message": {"role": "user", "content": plan.blocks},
+            instruction = self._tool_instruction()
+            content = [*plan.blocks, instruction] if instruction else plan.blocks
+            message = {"type": "user", "message": {"role": "user", "content": content},
                        "parent_tool_use_id": None, "session_id": ""}
             process = await self._spawn(argv, json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
         except Exception:  # noqa: BLE001 - an executable that is missing or cannot start: one named refusal
@@ -1100,6 +1235,9 @@ class _Run:
 
     async def _read_run(self, plan, deadline, initialized=True):
         process = self._process
+        strict = self._payload["strict_validators"]
+        named = self._payload.get("named_tool")
+        hold_group = bool(strict or named)
         error_code: str | None = None
         rate_limited = False
         loop = asyncio.get_running_loop()
@@ -1160,10 +1298,19 @@ class _Run:
                 if self._park and event_type == "content_block_start" and (raw.get("content_block") or {}).get("type") == "tool_use" \
                         and raw["content_block"].get("name") != _SCHEMA_TOOL:
                     block = raw["content_block"]
-                    name = self._park.to_caller_name(block["name"])
+                    try:
+                        name = self._park.to_caller_name(block["name"])
+                    except KeyError:
+                        yield self._failed("runner_unsafe")
+                        return
+                    if named and name != named:
+                        yield self._failed("plan_tool_choice_unmet", self._step_usage())
+                        return
                     item = {"type": "function_call", "id": block["id"], "call_id": block["id"], "name": name,
                             "arguments": json.dumps(block["input"]) if block.get("input") else "", "status": "in_progress"}
                     self._blocks[index] = item
+                    if hold_group:
+                        continue
                     for piece in self._open():
                         yield piece
                     yield _sse({"type": "response.output_item.added", "output_index": len(self._blocks), "item": dict(item)})
@@ -1171,15 +1318,28 @@ class _Run:
                         and index in self._blocks:
                     item = self._blocks[index]
                     item["arguments"] += delta.get("partial_json", "")
+                    if hold_group:
+                        continue
                     yield _sse({"type": "response.function_call_arguments.delta", "item_id": item["id"],
                                 "output_index": list(self._blocks).index(index) + 1, "delta": delta.get("partial_json", "")})
                 elif self._park and event_type == "content_block_stop" and index in self._blocks:
                     item = self._blocks[index]
-                    args = json.loads(item["arguments"] or "{}")
+                    try:
+                        args = json.loads(item["arguments"] or "{}", parse_constant=responses_plan._reject_non_json_constant)
+                        if item["name"] in strict:
+                            await asyncio.to_thread(plan_schemas.validate, strict[item["name"]], args)
+                    except TimeoutError:
+                        yield self._failed("plan_schema_check_timeout", self._step_usage())
+                        return
+                    except Exception:  # malformed JSON, mismatch or an unresolved schema reference
+                        yield self._failed("plan_strict_tool_mismatch" if item["name"] in strict else "runner_exited", self._step_usage())
+                        return
                     item["arguments"] = json.dumps(args, separators=(",", ":"))
                     item["status"] = "completed"
                     self._calls[item["call_id"]] = item
                     self._park.expect(item["call_id"], item["name"], args)
+                    if hold_group:
+                        continue
                     yield _sse({"type": "response.function_call_arguments.done", "item_id": item["id"],
                                 "output_index": list(self._blocks).index(index) + 1, "arguments": item["arguments"]})
                     yield _sse({"type": "response.output_item.done", "output_index": list(self._blocks).index(index) + 1, "item": dict(item)})
@@ -1188,6 +1348,18 @@ class _Run:
                     if self._step_calls and isinstance(raw.get("usage"), Mapping):
                         self._step_calls[-1].update(raw["usage"])
                 elif self._park and event_type == "message_stop" and self._stop_reason == "tool_use" and self._calls:
+                    if hold_group:
+                        # Release a group only after every call passes the name and schema checks.
+                        for piece in self._open():
+                            yield piece
+                        for position, call in enumerate(self._calls.values(), 1):
+                            yield _sse({"type": "response.output_item.added", "output_index": position,
+                                        "item": {**call, "status": "in_progress", "arguments": ""}})
+                            yield _sse({"type": "response.function_call_arguments.delta", "item_id": call["id"],
+                                        "output_index": position, "delta": call["arguments"]})
+                            yield _sse({"type": "response.function_call_arguments.done", "item_id": call["id"],
+                                        "output_index": position, "arguments": call["arguments"]})
+                            yield _sse({"type": "response.output_item.done", "output_index": position, "item": call})
                     self._note_answered()
                     await self._runner._park_run(self)
                     for piece in self._completed(self._step_usage()):
@@ -1196,7 +1368,8 @@ class _Run:
                         yield piece
                     return
                 elif raw.get("type") == "content_block_delta" and delta.get("type") == "text_delta" \
-                        and isinstance(delta.get("text"), str) and delta["text"] and not self._payload.get("schema"):
+                        and isinstance(delta.get("text"), str) and delta["text"] and not self._payload.get("schema") \
+                        and not self._payload.get("require_tool"):
                     # With a schema the answer is the JSON of the result event; words before it are no part of it.
                     for piece in self._delta(delta["text"]):
                         yield piece
@@ -1232,11 +1405,11 @@ class _Run:
                     status = event.get("api_error_status")
                     code = error_code or ("rate_limit" if rate_limited else None) or {
                         429: "rate_limit", 401: "authentication_failed", 400: "invalid_request"}.get(status) or "runner_exited"
-                    if status == 400 and not self._opened and not self._continuation \
-                            and _DEAD_ADDRESS.search(str(event.get("result") or "")):
+                    if status == 400 and not self._opened and _DEAD_ADDRESS.search(str(event.get("result") or "")):
                         yield "address_dead"
                         return
-                    if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation:
+                    if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation \
+                            and not self._payload.get("media_results") and not any(b["type"] == "document" for b in plan.blocks):
                         said = str(event.get("result") or "")
                         if _REFUSED_PICTURE.search(said) and not _TOO_LONG.search(said):
                             self._doubted = plan
@@ -1244,10 +1417,20 @@ class _Run:
                         return
                     yield self._failed(code, usage)
                     return
-                if self._payload.get("schema") and not _is_json(event.get("result")):
-                    # The model answered in words. The caller asked for JSON: words must not pass for it.
-                    yield self._failed("runner_exited", usage)
+                if self._payload.get("require_tool"):
+                    # Only a completed caller tool_use can satisfy tool_choice. It returns at message_stop above.
+                    yield self._failed("plan_tool_choice_unmet", usage)
                     return
+                if self._payload.get("schema"):
+                    try:
+                        await asyncio.to_thread(_validate_answer, event.get("result"), self._payload["schema"],
+                                                self._payload["strict_answer"])
+                    except TimeoutError:
+                        yield self._failed("plan_schema_check_timeout", usage)
+                        return
+                    except Exception:  # malformed output, mismatch or unresolved schema reference
+                        yield self._failed("plan_answer_schema_mismatch", usage)
+                        return
                 pieces = self._delta(event["result"]) if not self._text and isinstance(event.get("result"), str) \
                     and event["result"] else []
                 # The result counts the whole turn. A continued run already reported its earlier steps' calls, so
@@ -1325,9 +1508,12 @@ class ClaudeCodeRunner:
     def check_request(self, surface: str, body: Mapping[str, Any], kind: SubscriptionKind, slug: str) -> dict[str, Any]:
         payload = _responses_payload(body) if surface == "responses" else _chat_payload(body)
         turns = list(payload["turns"])
-        result_ids = []
+        results = []
         while turns and turns[-1][0] == "result":
-            result_ids.append(json.loads(turns.pop()[1])[0])
+            results.append(json.loads(turns.pop()[1]))
+        results.reverse()
+        result_ids = [result[0] for result in results]
+        _prepare_results(payload, results)
         call_ids = []
         while turns and turns[-1][0] == "call":
             call_ids.append(json.loads(turns.pop()[1])[0])
@@ -1337,6 +1523,9 @@ class ClaudeCodeRunner:
                                param="input" if surface == "responses" else "messages")
         _check_turns(payload["turns"], "input" if surface == "responses" else "messages")
         payload["stream"] = bool(body.get("stream"))
+        payload["require_tool"] = body.get("tool_choice") not in (None, "auto", "none")
+        payload["named_tool"] = _named_tool(body.get("tool_choice"), responses=surface == "responses")
+        payload["strict_validators"] = _strict_validators(payload["tools"])
         return payload
 
     def apply_model_facts(self, surface: str, payload: dict[str, Any], advertised: list[str],
@@ -1405,9 +1594,12 @@ class ClaudeCodeRunner:
         # Looked up with find(), before the pause below: meanwhile another request may replace or drop the entry.
         resume_at = self._sessions.last_message(keys[known]) if resume else None
         new = turns[known:]
+        if shown := payload.get("shown_results"):
+            new[-len(shown):] = [("result", json.dumps(result, sort_keys=True)) for result in shown]
         if any(role != "user" for role, _ in new):  # a transcript, or pictures
             # Reading pictures takes up to seconds, and every other request waits for this event loop.
             blocks = await asyncio.to_thread(_transcript_blocks, new, resumed=resume is not None, pictures=pictures,
+                                             result_count=payload.get("media_results", 0),
                                              refused=self._refused_pictures.of(keys[1]))
         else:
             blocks = [{"type": "text", "text": text} for _, text in new]
@@ -1523,7 +1715,7 @@ class ClaudeCodeRunner:
                 if valid and set(ids) < set(park._calls):
                     missing = sorted(set(park._calls) - set(ids))
                     raise RequestError("plan_tool_results_missing", "Missing tool results: " + ", ".join(missing), param="input")
-                if not valid or set(ids) != set(park._calls) or len(ids) != len(set(ids)):
+                if not valid or set(ids) != set(park._calls) or len(ids) != len(set(ids)) or payload.get("rebuild_results"):
                     await park._stop()
                     park._discard_unremembered_sessions()
                     continue
@@ -1549,13 +1741,17 @@ class ClaudeCodeRunner:
                 park.started = "continued"
                 park.headers["x-plan-turn-start"] = park.started
                 park._current_plan.turns = list(payload["turns"])
-                for call_id, content in results:
+                instruction = park._tool_instruction()
+                for call_id, content in payload.get("shown_results", results):
                     # Responses input_text/input_image parts use the same MCP content contract as Chat.
                     if isinstance(content, list):
                         content = [{"type": "text", "text": p.get("text", "")} if p.get("type") == "input_text" else
                                    {"type": "image_url", "image_url": {"url": _image_address(p.get("image_url"))}}
                                    if p.get("type") == "input_image" else p
                                    for p in content]
+                    # The waiting process accepts the next step only through MCP. Add the instruction once.
+                    if instruction and call_id == ids[-1]:
+                        content = [*(content if isinstance(content, list) else [content]), instruction]
                     park._park.resolve(call_id, content)
                 return _NoClient(), _Segment(park)
         return _NoClient(), _Segment(_Run(self, kind, payload, credential, busy=not self._take(kind)))

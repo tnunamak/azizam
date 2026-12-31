@@ -42,10 +42,15 @@ class Running:
     switch_back: bool = False  # the mode ends itself at ``ends_at``
     kinds: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # the kinds of work each engine does
 
+    @property
+    def automatic_end(self) -> int | None:
+        """When the mode ends itself. A reminder gives callers no return time."""
+        return self.ends_at if self.switch_back else None
+
     def sentence_for(self, *engines: str) -> str:
         """What a person or an app is told about these engines: what is paused, why, and until when or since when."""
         kinds = {kind for engine in engines for kind in self.kinds.get(engine, ())}
-        return pause_words.paused(kinds, reason=self.reason.strip() or self.name, since=self.started_at, ends_at=self.ends_at)
+        return pause_words.paused(kinds, reason=self.reason.strip() or self.name, since=self.started_at, ends_at=self.automatic_end)
 
     @property
     def sentence(self) -> str:
@@ -64,9 +69,9 @@ class Running:
     def mark(self, engine: str) -> dict[str, Any]:
         """The availability mark of an engine this mode keeps out of use. ``public`` says the sentence may be shown to
         everyone; an ordinary mark's reason is a private note of the owner."""
-        resumes_at = pause_words.resumes_at(self.ends_at)
+        resumes_at = pause_words.resumes_at(self.automatic_end)
         return {"state": "maintenance", "reason": self.sentence_for(engine),
-                "retry_after_seconds": engine_absence.wait_s(self.started_at, self.ends_at),
+                "retry_after_seconds": engine_absence.wait_s(self.started_at, self.automatic_end),
                 "public": True, "mode": self.mode_id, "since": self.started_at,
                 **({"resumes_at": resumes_at} if resumes_at else {})}
 

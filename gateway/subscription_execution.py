@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from gateway import client_errors, turn_state
+from gateway import client_errors, plan_schemas, turn_state
 from gateway.subscription_kinds import Refusal
 from gateway.subscription_oauth import SubscriptionError
 from gateway.provider_protocols import REQUEST_PROTOCOLS, RequestError
@@ -26,7 +26,7 @@ def refusal_response(refusal: Refusal, *, headers: Mapping[str, str] | None = No
 
 
 async def prepare_route_request(service, connection_id, protocol_id, slug, *, surface, body):
-    """Local compatibility only: never acquire or discover credentials/models."""
+    """Check compatibility without acquiring credentials or discovering models."""
     kind = await asyncio.to_thread(service.kind, connection_id)
     protocol = REQUEST_PROTOCOLS.get(protocol_id)
     if protocol is None:
@@ -35,7 +35,9 @@ async def prepare_route_request(service, connection_id, protocol_id, slug, *, su
     if surface == "responses":
         dropped -= kind.unsupported_fields
     checked_body = {key: value for key, value in body.items() if key not in dropped}
-    payload = protocol.check_request(surface, checked_body, kind, slug)
+    plan_schemas.check_references(checked_body, surface)
+    # Validating a tool result can decode a whole picture. Keep that work off the event loop.
+    payload = await asyncio.to_thread(protocol.check_request, surface, checked_body, kind, slug)
     advertised = await asyncio.to_thread(service.efforts_for, connection_id, slug)
     top_effort = await asyncio.to_thread(service.top_effort_for, connection_id)
     facts = dict(protocol.apply_model_facts(surface, payload, advertised, body, top_effort=top_effort))

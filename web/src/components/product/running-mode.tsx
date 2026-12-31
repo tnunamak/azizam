@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useNow } from "@/components/jobs/job-card";
 import { StateWord } from "@/components/product/status-ui";
 import type { StateTone } from "@/lib/capability-state";
 import { clockWords, type ModeEngine, type RunningMode } from "@/lib/engine-modes";
@@ -65,7 +66,8 @@ export function RunningModePanel({
   engineName: (id: string) => string;
   actions?: ReactNode;
 }) {
-  const overdue = running.ends_at !== null && running.ends_at * 1000 <= Date.now();
+  const now = useNow(running.ends_at !== null);
+  const overdue = running.ends_at !== null && running.ends_at <= now;
   return (
     <section
       aria-labelledby="running-mode-heading"
@@ -90,7 +92,9 @@ export function RunningModePanel({
       {overdue && running.ends_at !== null ? (
         <p className="text-warning text-meta mt-3 font-medium">
           {running.switch_back
-            ? "The end time has come. Going back to normal."
+            ? now - running.ends_at < 60
+              ? "The end time has come. Going back to normal."
+              : `The mode is still on after its end time of ${clockWords(running.ends_at)}. The owner can choose Back to normal on the Engines page to end it now.`
             : `You planned to end this at ${clockWords(running.ends_at)}. It stays on until you go back to normal.`}
         </p>
       ) : null}
