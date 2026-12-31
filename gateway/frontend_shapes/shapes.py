@@ -6,6 +6,7 @@ renders the core's answer in its own vocabulary. It never decides which workflow
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -279,7 +280,7 @@ class OpenAIImagesJson(Shape):
             if form == "url":
                 item["url"] = link(ref, caller)
             else:
-                item["b64_json"] = base64.b64encode(self.read(view, ref, jobs, caller)).decode("ascii")
+                item["b64_json"] = base64.b64encode(await asyncio.to_thread(self.read, view, ref, jobs, caller)).decode("ascii")
             items.append(item)
         body: dict[str, Any] = {"created": view.created_at_s, "data": items}
         body.update({name: value for name, value in (answer or {}).items() if name in ECHOED})
@@ -568,7 +569,7 @@ class AudioGenerate(Shape):
         refs = self.media_refs(view)
         if len(refs) != 1:
             return _wire.error_response(500, "The result is not one audio file", kind="api_error", code="result_shape")
-        return Response(content=self.read(view, refs[0], jobs, caller), media_type=refs[0].media_type)
+        return Response(content=await asyncio.to_thread(self.read, view, refs[0], jobs, caller), media_type=refs[0].media_type)
 
 
 class VideoHooks:

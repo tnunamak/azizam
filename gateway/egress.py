@@ -212,6 +212,7 @@ PLAIN_RESPONSE_CLASSES: dict[str, frozenset[str] | None] = {
     "credentials": frozenset({"credential", "credentials"}),
     "overrides": frozenset({"service_availability", "media_job_admission", "revision"}),
     "switch": frozenset({"enabled", "revision", "label", "running_processes", "note"}),
+    "library_storage": frozenset({"revision", "here", "storage"}),
     "capped_switch": frozenset({"enabled", "max_bytes", "max_total_bytes", "revision", "label"}),
     "probe": frozenset({"probe", "detected"}),
     "keys": frozenset({"keys", "key", "deleted"}),

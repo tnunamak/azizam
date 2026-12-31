@@ -25,6 +25,9 @@ data/media_jobs.db
 data/media_jobs.db-wal
 data/media_jobs.db-shm
 data/media_jobs.db.broken-*
+data/library_copies.db
+data/library_copies.db-wal
+data/library_copies.db-shm
 
 # Gateway route receipts persistence. Ephemeral runtime diagnostics.
 data/receipts.db

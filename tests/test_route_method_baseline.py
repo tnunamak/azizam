@@ -146,6 +146,7 @@ ADAPTER_UPLOAD_PATH = "/me/api/adapters"  # a member's adapter upload; tests/tes
 CANCEL_OWN_JOB_PATH = "/me/api/jobs/sample/cancel"  # one job of the person's own; tests/test_me_media.py covers it
 USE_IN_TRY_PATH = "/me/api/media/sample/use-in-try"  # one Library item for the person's own Try app; tests/test_declared_jobs_member.py covers it
 ADAPTER_UPLOADS = "/admin/api/operator/adapter-uploads"  # the owner's switch for member adapter uploads; tests/test_adapter_upload_setting.py covers it
+LIBRARY_STORAGE = "/admin/api/operator/library-storage"  # the owner's own storage for Library files; tests/test_library_storage_api.py covers it
 MODEL_ROUTES = "/admin/api/operator/model-routes"  # the owner's ordered targets of one model, saved as one registry edit; tests/test_model_route_editor.py covers it
 ENGINE_MODES = "/admin/api/engine-modes"  # the owner's modes: engines kept out of use for a while; tests/test_engine_modes_api.py covers it
 ENGINE_FOLDERS = "/admin/api/operator/engine-folders"  # the owner's list of folders engines may run from; tests/test_engine_process_template.py covers it
@@ -264,7 +265,7 @@ def _deliberate(key: str) -> str | None:
         return "video_row"
     if path.startswith(ENGINE_PATHS) or path == DELETED_PRESETS:
         return "engines"  # Add engine (gateway/engine_admin.py) replaced the preset list
-    if path in (HOST_COMMANDS, ENGINE_FOLDERS, ADAPTER_UPLOADS, MODEL_ROUTES, ENGINE_MODES) or path.startswith(ENGINE_MODES + "/"):
+    if path in (HOST_COMMANDS, ENGINE_FOLDERS, ADAPTER_UPLOADS, LIBRARY_STORAGE, MODEL_ROUTES, ENGINE_MODES) or path.startswith(ENGINE_MODES + "/"):
         return "host_commands"
     if path in SESSION_PATHS:
         return "sessions"

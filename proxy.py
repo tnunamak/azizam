@@ -131,6 +131,7 @@ from gateway import held_recordings, request_history, request_history_api, reque
 from gateway.http_tls import tls_context
 from gateway import asset_claims, asset_metadata, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
 from gateway import ownership, video_subject, thumbnails, output_availability
+from gateway import library_copies, library_files, library_storage, library_storage_api, library_sync
 from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
 from gateway import image_graph_roles, image_map_targets
@@ -8936,7 +8937,7 @@ def _write_asset_metadata(asset_id: str, metadata: Mapping[str, Any]) -> None:
     private_io.ensure_private_dir(IMAGE_CACHE_DIR)
     tmp = path.with_name(f"{path.name}.tmp")
     try:
-        private_io.atomic_write_text(path, json.dumps(dict(metadata), sort_keys=True))
+        private_io.atomic_write_text(path, json.dumps(dict(metadata), sort_keys=True), durable=True)
     except Exception as e:
         print(f"[proxy] Could not persist asset metadata for {asset_id}: {e}", flush=True)
         try:
@@ -9111,7 +9112,7 @@ def _store_asset_bytes(
     target = IMAGE_CACHE_DIR / f"{digest}{suffix}"
     with prompt_metadata_migration.CACHE_MUTATION_LOCK:
         if not target.exists():
-            private_io.atomic_write_bytes(target, content)
+            private_io.atomic_write_bytes(target, content, durable=True)
         _record_asset_owner(asset_id, owner_key_hash)
         person_id = (getattr(delivery, "person_id", None) or getattr(decision, "person_id", None)
                      or getattr(delivery, "named_person_id", None)) if maker_person_id is _CURRENT_MAKER else maker_person_id
@@ -9206,8 +9207,8 @@ def asset_cache_path(asset_id: str) -> Optional[Path]:
         name = digest + suffix
         if name in listed:
             return IMAGE_CACHE_DIR / name
-    # The output kept its own suffix (a .gif or .webp from ComfyUI `gifs` or `images`).
-    other = directory_index.stored_name(listed, digest)
+    # The output kept its own suffix (a .gif or .webp from ComfyUI `gifs` or `images`), or it is only on the owner's storage.
+    other = directory_index.stored_name(listed, digest) or library_files.stored_name(IMAGE_CACHE_DIR, digest)
     return IMAGE_CACHE_DIR / (other or digest + (suffixes[0] if suffixes else ".bin"))
 
 
@@ -9225,21 +9226,23 @@ def _gateway_asset_metadata_payload(
 ) -> dict[str, Any]:
     parsed = _parse_asset_id(asset_id)
     kind = parsed[0] if parsed else ""
-    stat = cache_path.stat()
+    stored = library_files.stat(cache_path)
+    if stored is None:
+        raise PublicFailure("asset_not_found", 404, asset_id=asset_id)
     metadata = _read_asset_metadata(asset_id)
     updated_at = metadata.get("updated_at")
     try:
         updated_at_value = int(updated_at)
     except (TypeError, ValueError):
-        updated_at_value = int(stat.st_mtime)
+        updated_at_value = stored.modified_ns // 10 ** 9
     return {
         "object": "gateway.asset",
         "id": asset_id,
         "asset_id": asset_id,
         "kind": _ASSET_KIND_NAMES.get(kind) or asset_types.kind_for_media_type(asset_media_type(asset_id, cache_path)),
         "media_type": asset_media_type(asset_id, cache_path),
-        "size_bytes": int(stat.st_size),
-        "created_at": int(stat.st_ctime),
+        "size_bytes": stored.size,
+        "created_at": stored.changed_ns // 10 ** 9,
         "updated_at": updated_at_value,
         "content_url": build_signed_asset_url(request, asset_id),
         "content_route": f"/v1/assets/{asset_id}/content",
@@ -12419,17 +12422,21 @@ async def _resolve_gateway_media_url(
         data, filename = await _load_completed_video_bytes(asset_id, auth_context)
         return media_fetch.FetchedMedia(data, filename, "video/mp4")
     cache_path = image_cache_path(asset_id) if route == "images" else asset_cache_path(asset_id)
-    if cache_path is not None and cache_path.exists() and cache_path.stat().st_size > media_fetch.max_bytes():
+    stored = library_files.stat(cache_path)
+    if stored is not None and stored.size > media_fetch.max_bytes():
         raise media_fetch.MediaFetchError("media exceeds the download byte limit")
     content_request = Request({
         "type": "http", "method": "GET", "path": parsed.path,
         "query_string": parsed.query.encode("ascii"), "headers": [],
     })
-    response = _signed_asset_content_response(
-        asset_id, content_request, invalid_message="invalid media asset",
-        missing_message="media asset not found", image_only=route == "images",
-        auth_context=auth_context,
-    )
+    try:
+        response = await asyncio.to_thread(
+            _signed_asset_content_response, asset_id, content_request, invalid_message="invalid media asset",
+            missing_message="media asset not found", image_only=route == "images",
+            auth_context=auth_context,
+        )
+    except library_files.FileAway as exc:
+        raise media_fetch.MediaFetchError(exc.message) from exc
     if response.status_code != 200:
         message = json.loads(response.body)["error"]["message"]
         raise media_fetch.MediaFetchError(message)
@@ -12463,7 +12470,7 @@ def _media_input_resolver(*, fetch: Any = None) -> media_inputs.MediaInputResolv
         ledger = _media_input_ledgers[path] = media_input_leases.MediaInputLedger(path)
     assets = media_input_assets.CacheAssetPort(
         parse=_parse_asset_id, path_for=asset_cache_path, may_read=_asset_access_allowed,
-        deliver=lambda cached: media_delivery.deliver_bytes(cached.read_bytes(), cached.suffix, "none"),
+        deliver=lambda cached: media_delivery.deliver_bytes(library_files.read(cached), cached.suffix, "none"),
         owner_key=lambda auth: stored_owner_key(_asset_owner_key(auth), path=ADMIN_STORE.path),
         strip=lambda data, suffix: media_metadata.strip_metadata(data, suffix, workdir=media_delivery.DEFAULT_WORKDIR),
         store=lambda *args, **options: store_asset_bytes(*args, **options),
@@ -12505,11 +12512,11 @@ def _resolve_cached_image_asset(
     if parsed is None or parsed[0] != "img":
         raise _InputReferenceError("asset_id must reference a cached image asset")
     path = asset_cache_path(asset_id)
-    if path is None or not path.exists():
+    if path is None or not library_files.kept(path):
         raise _InputReferenceError("No file with this asset_id.")
     if not _asset_access_allowed(asset_id, auth_context):
         raise _InputReferenceError("asset_id is not accessible for this API key")
-    return media_delivery.deliver_bytes(path.read_bytes(), path.suffix, "none"), f"{asset_id}{path.suffix or '.png'}"
+    return media_delivery.deliver_bytes(library_files.read(path), path.suffix, "none"), f"{asset_id}{path.suffix or '.png'}"
 
 
 # What the OpenAI-shaped image and video fields (``image[]``, ``input_reference``) accept when the workflow's contract
@@ -15601,6 +15608,7 @@ async def _serve(app: FastAPI):
             f"[proxy] Media job store initialized (db={media_jobs.DB_PATH})",
             flush=True,
         )
+        LIBRARY_STORAGE.open()      # first: a file that is only on that storage must not look deleted to anything below
         _recover_media_jobs()
     except Exception as e:  # noqa: BLE001
         print(f"[proxy] Media job store failed to start: {log_scrub.describe_error(e)}", flush=True)
@@ -15650,10 +15658,12 @@ async def _serve(app: FastAPI):
         (path.parent for path in (ADMIN_STORE.path, media_jobs.DB_PATH, receipt_store.DB_PATH, responses_store.DB_PATH,
                                   metrics_store.DB_PATH)), PROBLEM_REPORTS))
 
+    LIBRARY_SYNC.start()
     card_rules_task = asyncio.create_task(CARDS.rules.run(), name="card-rules")
     async with _media_staging_maintenance(IMAGE_CACHE_DIR):
         yield
 
+    await asyncio.to_thread(LIBRARY_SYNC.stop)
     card_rules_task.cancel()
     await asyncio.gather(card_rules_task, return_exceptions=True)
     await CARDS.rules.flush()
@@ -15757,6 +15767,13 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 async def _transition_unavailable_handler(_request: Request, exc: TransitionUnavailable) -> Response:
     """A gate refusal no route caught still answers in the gateway's error shape, with its Retry-After, never FastAPI's ``{"detail"}``."""
     return _transition_unavailable_response(exc)
+
+
+@app.exception_handler(library_files.FileAway)
+async def _library_file_away_handler(_request: Request, exc: library_files.FileAway) -> Response:
+    """A file that is in the Library but cannot be opened now: its own sentence, never "not found"."""
+    return JSONResponse(exc.body(), status_code=exc.status_code,
+                        headers={"Retry-After": str(exc.retry_after)} if exc.retry_after else None)
 
 
 @app.exception_handler(ProtocolError)
@@ -17490,14 +17507,18 @@ class _SessionMakeRuntime:
             if me_media.owned_library_asset(str(identity.person_id), source_asset_id, **_PERSON_LIBRARY) is None:
                 raise me_make.MakeBackendError("The source picture is no longer in your Library", http_status=404)
             source = asset_cache_path(source_asset_id)
-            if source is None or not source.exists():
+            if source is None or not library_files.kept(source):
                 raise me_make.MakeBackendError("The source picture is no longer available", http_status=404)
+            try:
+                picture = library_files.read(source)
+            except library_files.FileAway as exc:
+                raise me_make.MakeBackendError(exc.message, http_status=exc.status_code) from exc
             fields: list[tuple[str, Any]] = [
                 (key, json.dumps(value) if isinstance(value, (dict, list)) else str(value))
                 for key, value in body.items()
             ]
             fields.append((_IMAGE_FIELD, UploadFile(
-                io.BytesIO(source.read_bytes()), filename=source.name,
+                io.BytesIO(picture), filename=source.name,
                 headers=Headers({"content-type": asset_media_type(source_asset_id, source)}),
             )))
             request: Any = _FormBodyRequestShim(form=FormData(fields), scheme="http", netloc="127.0.0.1")
@@ -17620,7 +17641,7 @@ def _store_adapter_upload(stream: BinaryIO, checked: adapter_upload.Validated, p
     private_io.ensure_private_dir(IMAGE_CACHE_DIR)
     created = not target.exists()
     if created:
-        private_io.atomic_copy_stream(stream, target)
+        private_io.atomic_copy_stream(stream, target, durable=True)
     try:
         with prompt_metadata_migration.CACHE_MUTATION_LOCK:
             metadata = _read_asset_metadata(asset_id)
@@ -17632,6 +17653,7 @@ def _store_adapter_upload(stream: BinaryIO, checked: adapter_upload.Validated, p
     except BaseException:
         # A file this call wrote must not stay without its sidecar: nothing would list it and a retry would skip the copy.
         if created:
+            library_files.let_go(target)
             target.unlink(missing_ok=True)
         raise
     return asset_id
@@ -17764,7 +17786,7 @@ def _avatar_own_picture_file(person_id: str, asset_id: str) -> Path | None:
     if item is None or item.get("available") is False:
         return None
     path = asset_cache_path(asset_id)
-    return path if path is not None and path.is_file() else None
+    return library_files.here(path) if path is not None and library_files.kept(path) else None
 
 
 def _avatar_job_state(person_id: str, job_id: str) -> dict[str, Any] | None:
@@ -17914,10 +17936,11 @@ def _mcp_store_asset(request: Request, auth: Any, content: bytes, kind: str, suf
 
 def _mcp_read_asset(request: Request, auth: Any, asset_id: str, *, max_bytes: int | None = None) -> bytes | None:
     path = asset_cache_path(asset_id)
-    if path is None or not path.exists():
+    if path is None or not library_files.kept(path):
         return None
     if not _asset_access_allowed(asset_id, auth if isinstance(auth, AuthContext) else None):
         return None
+    library_files.here(path)
     if max_bytes is None:
         raw = path.read_bytes()
     else:
@@ -19851,6 +19874,25 @@ app.include_router(config_api.create_config_router(
     registry=ADMIN_STORE.get_service_registry, reload=lambda: reload_runtime_config(),
 ))
 app.include_router(create_activity_router(auth=ADMIN_AUTH, admin_path=ADMIN_DB_PATH))
+_library_copies_by_path: dict[Path, library_copies.LibraryCopies] = {}
+
+
+def _library_copies() -> library_copies.LibraryCopies:
+    path = Path(media_jobs.DB_PATH).with_name("library_copies.db")
+    if (copies := _library_copies_by_path.get(path)) is None:
+        copies = _library_copies_by_path[path] = library_copies.LibraryCopies(path)
+    return copies
+
+
+# The Library's files, here and on the owner's own storage (docs/design/LIBRARY_STORAGE.md).
+LIBRARY_FILES = library_files.LibraryFiles(lambda: IMAGE_CACHE_DIR, _library_copies)
+library_files.use(LIBRARY_FILES)
+LIBRARY_SYNC = library_sync.LibrarySync(LIBRARY_FILES, lambda: _prompt_migration_state_path())
+LIBRARY_STORAGE = library_storage.LibraryStorage(
+    LIBRARY_FILES, LIBRARY_SYNC, admin_path=lambda: Path(ADMIN_DB_PATH),
+    secret_for=lambda ref, origin: runtime_secrets.resolve(ref, origin=origin),
+)
+app.include_router(library_storage_api.create_library_storage_router(auth=ADMIN_AUTH, storage=LIBRARY_STORAGE))
 app.include_router(problem_reports.create_problem_reports_router(
     auth=ADMIN_AUTH, service=PROBLEM_REPORTS, admin_path=lambda: Path(ADMIN_DB_PATH)))
 # Owner-defined categories and plans (design v3). Active rules tighten the
@@ -27690,10 +27732,10 @@ def _stored_asset_facts(assets: Iterable[Mapping[str, Any]]) -> dict[str, dict[s
         if isinstance(asset_id, str):
             path = asset_cache_path(asset_id)
             try:
-                size = path.stat().st_size if path is not None else 0
+                stored = library_files.stat(path)
             except OSError:
-                size = 0
-            facts[asset_id] = {"size_bytes": size, "media_type": asset_media_type(asset_id)}
+                stored = None
+            facts[asset_id] = {"size_bytes": stored.size if stored is not None else 0, "media_type": asset_media_type(asset_id)}
     return facts
 
 
@@ -29390,7 +29432,7 @@ def _mesh_job_content(job: Mapping[str, Any]) -> Response:
     if path is None:
         return JSONResponse({"error": {"message": "media job has no model asset", "type": "api_error",
                                        "code": "media_job_assets_missing"}}, status_code=502)
-    return FileResponse(path, media_type=mesh_api.MESH_MEDIA_TYPE, headers={"x-asset-id": str(asset_id)})
+    return FileResponse(library_files.here(path), media_type=mesh_api.MESH_MEDIA_TYPE, headers={"x-asset-id": str(asset_id)})
 
 
 def _declared_operation_job_content(job: Mapping[str, Any], request: Request) -> Response:
@@ -29406,7 +29448,7 @@ def _declared_operation_job_content(job: Mapping[str, Any], request: Request) ->
     if path is None:
         return JSONResponse({"error": {"message": "media job has no result file", "type": "api_error",
                                        "code": "media_job_assets_missing"}}, status_code=502)
-    return FileResponse(path, media_type=str(asset.get("media_type") or "application/octet-stream"),
+    return FileResponse(library_files.here(path), media_type=str(asset.get("media_type") or "application/octet-stream"),
                         headers={"x-asset-id": str(asset["asset_id"])})
 
 
@@ -29508,9 +29550,9 @@ async def gateway_media_job_content(job_id: str, request: Request):
         if single is not None:
             return single
     if intent == mesh_api.MESH_INTENT:
-        return _mesh_job_content(job)  # the plan was checked above, with the other kinds
+        return await asyncio.to_thread(_mesh_job_content, job)  # the plan was checked above, with the other kinds
     if (job.get("metadata") or {}).get("mode") == declared_operation_job.MODE:
-        return _declared_operation_job_content(job, request)
+        return await asyncio.to_thread(_declared_operation_job_content, job, request)
     if intent == domain_rows.IMAGE_GENERATE:
         payload = _openai_image_payload_from_media_job(job)
         missing_message = "media job has no image assets"
@@ -29744,7 +29786,7 @@ def _delete_owned_asset(asset_id: str, auth_context: AuthContext) -> Response:
     """
     not_found = JSONResponse(PublicFailure("asset_not_found", 404, asset_id=asset_id).body(), status_code=404)
     cache_path = asset_cache_path(asset_id)
-    if auth_context.identity is None or cache_path is None or not cache_path.exists():
+    if auth_context.identity is None or cache_path is None or not library_files.kept(cache_path):
         return not_found
     owners = {str(o) for o in _read_asset_metadata(asset_id).get("owner_key_hashes") or [] if isinstance(o, str)}
     from gateway.content_access import decide_own
@@ -29798,7 +29840,7 @@ async def gateway_asset_metadata(asset_id: str, request: Request):
         if policy_response is not None:
             return policy_response
     cache_path = asset_cache_path(asset_id)
-    if cache_path is None or not cache_path.exists():
+    if cache_path is None or not library_files.kept(cache_path):
         return Response(
             content=json.dumps({"error": {"message": "No file with this id, or it is not yours.", "type": "invalid_request_error", "code": "asset_not_found"}}),
             status_code=404,
@@ -29920,7 +29962,8 @@ def _signed_asset_content_response(
             status_code=400,
             media_type="application/json",
         )
-    if not cache_path.exists():
+    stored = library_files.stat(cache_path)
+    if stored is None:
         return Response(
             content=json.dumps({"error": {"message": missing_message, "type": "invalid_request_error"}}),
             status_code=404,
@@ -29938,7 +29981,6 @@ def _signed_asset_content_response(
             media_type="application/json",
         )
 
-    stat = cache_path.stat() if "family" in request.query_params else None
     metadata_identity = ""
     if md_raw == provenance.METADATA_FULL:
         person_id: str | None = None
@@ -29964,11 +30006,11 @@ def _signed_asset_content_response(
                                      hashlib.sha256).hexdigest()
     headers = _session_asset_cache_headers(
         request, asset_id, variant=f"content:{cache_path.suffix}:md={md_raw or provenance.METADATA_NONE}:"
-        f"{metadata_identity}:{stat.st_mtime_ns}:{stat.st_size}:{media_delivery.encoder_revision()}",
-    ) if stat is not None else {}
+        f"{metadata_identity}:{stored.modified_ns}:{stored.size}:{media_delivery.encoder_revision()}",
+    ) if "family" in request.query_params else {}
     if headers and _asset_not_modified(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
-    data = cache_path.read_bytes()
+    data = library_files.read(cache_path)
     if md_raw == provenance.METADATA_FULL:
         try:
             data = prompt_memory.restore_metadata(data, cache_path.suffix, record["metadata"])
@@ -30444,13 +30486,13 @@ class _WorkflowRunPort:
 
     def read_asset(self, asset_id: str, caller: AuthContext) -> bytes | None:
         path = asset_cache_path(asset_id)
-        if path is None or not path.exists():
+        if path is None or not library_files.kept(path):
             return None
         owners = {str(o) for o in _read_asset_metadata(asset_id).get("owner_key_hashes") or [] if isinstance(o, str)}
         from gateway.content_access import decide_own
         if not owners or not decide_own(_asset_content_viewer(caller), owners):
             return None
-        return path.read_bytes()
+        return library_files.read(path)
 
 
     def close_recovered_receipt(self, request_id: str, status: str, reason: str) -> None:
@@ -30996,14 +31038,15 @@ def _workflow_library_ref(asset_id: str, auth_context: AuthContext) -> MediaRef 
     """A library asset as a media input, if this caller may read it (the asset ownership rule)."""
     parsed = _parse_asset_id(asset_id)
     path = asset_cache_path(asset_id)
-    if parsed is None or path is None or not path.exists():
+    stored = library_files.stat(path)
+    if parsed is None or path is None or stored is None:
         return None
     owners = {str(o) for o in _read_asset_metadata(asset_id).get("owner_key_hashes") or [] if isinstance(o, str)}
     from gateway.content_access import decide_own
     if not owners or not decide_own(_asset_content_viewer(auth_context), owners):
         return None
     return MediaRef(digest=f"sha256:{parsed[1]}", media_type=asset_media_type(asset_id, path),
-                    size=path.stat().st_size, asset_id=asset_id)
+                    size=stored.size, asset_id=asset_id)
 
 
 def _workflow_run_response(result: Any, *, status_code: int | None = None) -> Response:
@@ -34313,7 +34356,12 @@ _OUTPUT_SPILL_SWEEP = generated_media_retention.OutputSpillSweep()
 def _library_file(digest: str) -> Path | None:
     """The Library's file with this digest, whatever its kind, else None."""
     path = asset_cache_path(f"ast_{digest}")
-    return path if path is not None and path.is_file() else None
+    if path is None or not library_files.kept(path):
+        return None
+    try:
+        return library_files.here(path)
+    except library_files.FileAway as exc:
+        raise OSError("the Library's file cannot be read now") from exc     # it is kept, so None would be wrong
 
 
 def _sweep_engine_outputs(root: Path) -> int:

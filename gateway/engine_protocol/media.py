@@ -5,7 +5,7 @@ import asyncio
 from collections.abc import Mapping
 from typing import Any
 
-from gateway import asset_types
+from gateway import asset_types, library_files
 from gateway.engine_protocol.errors import BudgetExceeded, ProtocolError
 from gateway.engine_protocol.types import AssetRef
 
@@ -44,8 +44,9 @@ class GatewayAssetStore:
                 raise BudgetExceeded('max_upload_bytes', 'The file exceeds the upload size limit.')
             return held
         path = self._path_for(ref.id)
-        if path is None:
+        stored = library_files.stat(path)
+        if path is None or stored is None:
             raise ProtocolError('The saved media asset is missing.', code='asset_missing')
-        if path.stat().st_size > max_bytes:
+        if stored.size > max_bytes:
             raise BudgetExceeded('max_asset_bytes', 'The media exceeds the asset size limit.')
-        return await asyncio.to_thread(path.read_bytes)
+        return await asyncio.to_thread(library_files.read, path)

@@ -180,12 +180,10 @@ def _picture(data: bytes, content_type: str) -> Response:
 
 def _own_picture_bytes(generation: AvatarGeneration, person_id: str, asset_id: str) -> bytes | None:
     """The bytes of one of the person's own Library pictures, or None when it is not theirs or cannot be read."""
-    source = generation.own_picture_file(person_id, asset_id)
-    if source is None:
-        return None
     try:
-        return source.read_bytes()
-    except OSError:
+        source = generation.own_picture_file(person_id, asset_id)
+        return source.read_bytes() if source is not None else None
+    except (OSError, PublicFailure):
         return None
 
 

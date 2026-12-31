@@ -39,6 +39,7 @@ from gateway.frontend_shapes import media_job as media_job_shape
 from gateway.job_envelope import UNTRACKED, build_job_envelope
 from gateway.manifests import ContractError, ManifestError, validate_inputs
 from gateway.pinned_definitions import PinnedDefinitions, load_in
+from gateway.public_failure import PublicFailure
 from gateway.request_spool import JobSpool
 from gateway.result_bundle import Reader, ResultLimits, ResultRefused
 from gateway.workflow_closed import closed_reason
@@ -1157,7 +1158,7 @@ class WorkflowRunCore:
                         healthy = port.engine_last_healthy_at(job) if hasattr(port, "engine_last_healthy_at") else None
                     settled = self._fail(job_id, code, category, text, retryable=retryable,
                                          upstream_status=_upstream_status(exc), last_healthy_at=healthy)
-                    if settled and category == "internal" and verdict is None:
+                    if settled and category == "internal" and verdict is None and not isinstance(exc, PublicFailure):
                         # A fault in our own code: the log is the only place its cause can be found. The record
                         # holds the job id and the traceback's frames, never the text of the error (it can hold
                         # what the job was asked to make), for this error or one it was raised from.

@@ -167,5 +167,14 @@ class PublicFailure(Exception):
         self.retry_after = retry_after
         self.details = {"layer": self.layer, **details}
 
+    @property
+    def client_message(self) -> str:
+        """What a job that ends with this failure tells its caller."""
+        return self.message
+
+    @property
+    def retryable(self) -> bool:
+        return self.retry_after is not None
+
     def body(self) -> dict[str, Any]:
         return {"error": {"code": self.code, "message": self.message, "details": self.details}}

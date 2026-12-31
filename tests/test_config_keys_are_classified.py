@@ -194,6 +194,8 @@ CREDENTIAL_NAMES_OF_OTHER_THINGS = {
     "provider_secret_id": "a provider's secret id read by the router sidecar from the provider record it was handed",
     "secret_env": "a native credential's environment variable, inside connection.credentials (classified as a whole)",
     "secret_ref": "the reference an entry holds; every projection reads it through its entry policies",
+    "access_key_ref": "the secret reference of the Library storage's key name (gateway/library_storage.py), a setting, not a service's",
+    "secret_key_ref": "the secret reference of the Library storage's secret key (gateway/library_storage.py), a setting, not a service's",
     "voice_ref": "a voice reference in a request, not a service setting",
     "asset_ref": "the media store's id for one saved result file, in a result entry (gateway/result_bundle.py), not a credential",
     "evidence_ref": "an engine adapter's id for the proof of one transition step (gateway/transition_adapter.py), not a credential",

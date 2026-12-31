@@ -55,6 +55,7 @@ NO_REGISTRATION_NEEDED = {
     "gateway/connections/cli_sign_in.py::bin_dir": "reads a directory searched for the runner executable (a path) from the environment; not a credential",
     "gateway/connections/oauth_pkce.py::validate": "reads the oauth configuration section to validate public endpoint addresses, scopes and client metadata; no token set or credential is read",
 
+    "gateway/library_restore.py::main": "hands the two storage keys to restore, whose first step (library_storage.place_from) registers them before anything is sent",
     "gateway/compat.py::positive_int_env": "a number from the environment",
     "gateway/config_sources.py::startup_rows": "reads which startup keys the schema marks secret, to list them; it never reads a value",
     "gateway/engine_admin.py::_stored_evidence_binding": "hashes the value into an evidence digest; the value goes nowhere",

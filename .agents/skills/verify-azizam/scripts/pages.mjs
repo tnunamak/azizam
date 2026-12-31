@@ -198,7 +198,7 @@ const SAME = [
   [/\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.? \d{1,2}(, \d{4})?\b/g, "<date>"],
   [/\b\d{4}-\d\d-\d\d\b/g, "<date>"], [/\b\d{1,2}:\d\d(:\d\d)?( ?[AP]M)?\b/g, "<time>"],
   [/\bResets <day> <time>/g, "Resets <time>"], // the page names the day only when the reset falls after midnight
-  [/(?<![\d.])(?!2\.5 s\b)\b\d[\d.,]* ?(ms|s|sec|seconds?|milliseconds?)\b/g, "<duration>"], [/\b\d[\d.,]* ?(KB|MB|GB|TB|KiB|MiB|GiB|TiB)\b/g, "<size>"],
+  [/(?<![\d.])(?!2\.5 s\b)\b\d[\d.,]* ?(ms|s|sec|seconds?|milliseconds?)\b/g, "<duration>"], [/\/\S+\/source\/cache\/images\b/g, "<folder>"], [/\b\d[\d.,]* ?(KB|MB|GB|TB|KiB|MiB|GiB|TiB)\b/g, "<size>"],
 ];
 const same = (line) => SAME.reduce((text, [what, kind]) => text.replace(what, kind), line);
 

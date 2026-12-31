@@ -22,6 +22,7 @@ import pytest
 from gateway import adapter_choices, generated_defaults, job_times, media_jobs, request_source, result_bundle
 from gateway.job_envelope import build_job_envelope
 from gateway.ownership import stored_owner_key
+from gateway.public_failure import PublicFailure
 from gateway.request_spool import FileRequestSpool, JobSpool
 from gateway.result_bundle import Reader, ResultLimits
 from gateway.workflow_kernel import run_identity
@@ -594,6 +595,22 @@ def test_an_unexpected_adapter_error_leaves_one_log_record_with_the_job_id(db, t
     assert "test_workflow_run.py" in records[0].getMessage()      # the frames of the traceback stay
     job = media_jobs.get(view.job_id, audience="internal", path=db)
     assert (job["status"], job["error_category"]) == ("failed", "internal")
+
+
+def test_a_failure_with_a_public_sentence_is_told_and_is_no_fault_of_our_code(db, tmp_path, caplog):
+    core, port, view, _ = submitted(db, tmp_path)
+    away = PublicFailure("library_storage_unreachable", 503, retry_after=30)
+
+    async def failing(ctx):
+        raise away
+
+    port.run_adapter = failing
+    with caplog.at_level(logging.ERROR, logger="gateway.workflow_run"):
+        run(core.execute_run(view.job_id))
+    assert [record for record in caplog.records if view.job_id in record.getMessage()] == []
+    job = media_jobs.get(view.job_id, audience="internal", path=db)
+    assert (job["status"], job["error_code"], job["error"]) == ("failed", "library_storage_unreachable", away.message)
+    assert job["retryable"]
 
 
 def test_an_ordinary_engine_refusal_leaves_no_log_record(db, tmp_path, caplog):

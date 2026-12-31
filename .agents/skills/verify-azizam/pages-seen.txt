@@ -11769,6 +11769,14 @@ no longer: - button "More clients"
     - paragraph: Confirm the media folder
     - paragraph: Until you confirm it, members can’t remove their missing items. Confirming removes nothing.
     - button "Confirm the media folder"
+  - region "Where files are kept":
+    - heading "Where files are kept" [level=2]
+    - paragraph: This computer
+    - paragraph: 6 files, <size> <folder>
+    - paragraph: Your own storage
+    - paragraph: Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.
+    - button "Connect"
+  - paragraph
   - region "Media admission":
     - heading "Media admission" [level=2]
     - paragraph: Queue depth follows runtime default
@@ -12020,6 +12028,14 @@ only on a phone: - paragraph: Where Azizam keeps the Library’s files.
 only on a phone: - paragraph: Confirm the media folder
 only on a phone: - paragraph: Until you confirm it, members can’t remove their missing items. Confirming removes nothing.
 only on a phone: - button "Confirm the media folder"
+only on a phone: - region "Where files are kept":
+only on a phone: - heading "Where files are kept" [level=2]
+only on a phone: - paragraph: This computer
+only on a phone: - paragraph: 6 files, <size> <folder>
+only on a phone: - paragraph: Your own storage
+only on a phone: - paragraph: Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.
+only on a phone: - button "Connect"
+only on a phone: - paragraph
 only on a phone: - region "Media admission":
 only on a phone: - heading "Media admission" [level=2]
 only on a phone: - paragraph: Queue depth follows runtime default
@@ -12194,6 +12210,14 @@ only on a phone: - paragraph: Where Azizam keeps the Library’s files.
 only on a phone: - paragraph: Confirm the media folder
 only on a phone: - paragraph: Until you confirm it, members can’t remove their missing items. Confirming removes nothing.
 only on a phone: - button "Confirm the media folder"
+only on a phone: - region "Where files are kept":
+only on a phone: - heading "Where files are kept" [level=2]
+only on a phone: - paragraph: This computer
+only on a phone: - paragraph: 6 files, <size> <folder>
+only on a phone: - paragraph: Your own storage
+only on a phone: - paragraph: Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.
+only on a phone: - button "Connect"
+only on a phone: - paragraph
 only on a phone: - region "Media admission":
 only on a phone: - heading "Media admission" [level=2]
 only on a phone: - paragraph: Queue depth follows runtime default
@@ -12663,6 +12687,14 @@ only on a phone: - paragraph: Where Azizam keeps the Library’s files.
 only on a phone: - paragraph: Confirm the media folder
 only on a phone: - paragraph: Until you confirm it, members can’t remove their missing items. Confirming removes nothing.
 only on a phone: - button "Confirm the media folder"
+only on a phone: - region "Where files are kept":
+only on a phone: - heading "Where files are kept" [level=2]
+only on a phone: - paragraph: This computer
+only on a phone: - paragraph: 6 files, <size> <folder>
+only on a phone: - paragraph: Your own storage
+only on a phone: - paragraph: Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.
+only on a phone: - button "Connect"
+only on a phone: - paragraph
 only on a phone: - region "Media admission":
 only on a phone: - heading "Media admission" [level=2]
 only on a phone: - paragraph: Queue depth follows runtime default
@@ -12684,6 +12716,27 @@ only on a phone: - paragraph: No extensions installed
 only on a phone: - button "Edit Extensions": Edit
 on a phone: cut: "Deletes saved words and chats and wins over everyone’s own choice."
 on a phone: cut: "Saved: Forever. Shorter periods delete usage and spend history."
+## /settings/ > Connect
+- dialog "Connect your storage":
+  - heading "Connect your storage" [level=2]
+  - paragraph: Works with S3-compatible storage such as Garage, SeaweedFS, Backblaze B2, Cloudflare R2 and Amazon S3.
+  - text: Address
+  - textbox "Address":
+    - /placeholder: https://s3.example.com
+  - text: Bucket
+  - textbox "Bucket"
+  - text: Folder (optional)
+  - textbox "Folder (optional)"
+  - text: Region (optional)
+  - textbox "Region (optional)"
+  - paragraph: Leave empty unless your storage asks for one
+  - text: Access key
+  - textbox "Access key"
+  - text: Secret key
+  - textbox "Secret key"
+  - button "Cancel"
+  - button "Test and connect" [disabled]
+  - button "Close"
 ## /settings/ > Edit Media admission
     - text: Maximum queued jobs
     - spinbutton "Maximum queued jobs"

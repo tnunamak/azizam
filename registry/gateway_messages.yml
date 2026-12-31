@@ -338,6 +338,18 @@ tables:
     prompt_not_accessible:
       layer: library
       message: Only the person who made this can download it with its prompt, and only while the prompt is kept. Download it without the prompt.
+    library_storage_unreachable:
+      layer: library
+      message: This file is on your gateway's own storage, and that storage doesn't answer now. Try again in a few minutes.
+    library_no_room:
+      layer: library
+      message: This file is on your gateway's own storage, and this computer has no room to open it. Ask the owner to free some space.
+    library_file_damaged:
+      layer: library
+      message: The stored copy of this file is damaged, so it can't be opened. Ask the owner to check the storage.
+    library_file_lost:
+      layer: library
+      message: This file is gone from your gateway's own storage. Ask the owner to look for it in a backup.
     job_not_found:
       layer: library
       message: This task isn't in your account. Return to the list and choose another task.

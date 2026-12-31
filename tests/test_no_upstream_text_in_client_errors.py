@@ -46,6 +46,7 @@ ALLOWED: dict[str, str] = {
                                                          "or log line shows; callers read it only to test for out of memory "
                                                          "(proxy._round_failure_response, node_graph_runner) and answer with client_errors codes",
     "gateway/engine_protocol/description.py::owner_descriptions": "`row` is a row of the owner's own stored descriptions table (protocol_description_store.read_all), not an upstream reply; the error names the stored id, which the owner route validated, and its problems never reach a caller (the caller sees a fixed sentence)",
+    "gateway/library_store.py::_errors": "the storage's status and code only choose one of StoreError's fixed words; neither is passed on",
     "gateway/workflow_call.py::error_from": "the reply parsed is the gateway's own route answer, already built by gateway.client_errors",
     "proxy.py::create_response": "`upstream` is the gateway's own /v1/chat/completions answer (an engine's words are already replaced there)",
     "proxy.py::_handle_rerank": "RerankUpstreamError and the build_response ValueError carry the fixed sentences of gateway/rerank.py",
@@ -352,6 +353,8 @@ ALLOWED_CONTENT_TYPES: dict[str, str] = {
     "proxy.py::_forward_provider_native": "the native lane relays the engine's success headers as they are (an owner-only lane); an error is rebuilt",
 }
 ALLOWED_RETRY_AFTER: dict[str, str] = {
+    "gateway/api.py::_internal_error": "an integer the gateway chose (PublicFailure.retry_after)",
+    "proxy.py::_library_file_away_handler": "an integer the gateway chose (PublicFailure.retry_after)",
     "gateway/engine_admin.py::slot": "the gateway's own rate limit, in seconds",
     "gateway/engine_admin.py::test": "the gateway's own gate retry delay (GATE_RETRY_AFTER_S)",
     "gateway/engine_switch.py::__init__": "the gateway's own wait, in seconds",

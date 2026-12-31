@@ -802,6 +802,30 @@
   {
     "auth": "owner-bearer",
     "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.library_storage_api.get_library_storage",
+    "method": "GET",
+    "path": "/admin/api/operator/library-storage",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.library_storage_api.connect_library_storage",
+    "method": "PUT",
+    "path": "/admin/api/operator/library-storage",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.library_storage_api.disconnect_library_storage",
+    "method": "DELETE",
+    "path": "/admin/api/operator/library-storage",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
     "handler": "gateway.admin_api.get_engine_folders",
     "method": "GET",
     "path": "/admin/api/operator/engine-folders",

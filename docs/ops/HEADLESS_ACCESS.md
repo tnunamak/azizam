@@ -480,6 +480,9 @@ Selected successful workflows are exercised separately.
 | `POST /admin/api/operator/litellm/keys/delete` | owner-bearer | denied | `gateway.admin_api.delete_litellm_keys`; AdminAuthenticator / _require_admin; owner/admin/superadmin | owner |
 | `GET /admin/api/operator/host-commands` | owner-bearer | denied | `gateway.admin_api.get_host_commands`; AdminAuthenticator / _require_admin; owner/admin/superadmin | owner |
 | `GET /admin/api/operator/adapter-uploads` | owner-bearer | denied | `gateway.admin_api.get_adapter_uploads`; AdminAuthenticator / _require_admin; owner/admin/superadmin | owner |
+| `GET /admin/api/operator/library-storage` | owner-bearer | denied | `gateway.library_storage_api.get_library_storage`; AdminAuthenticator / _require_admin; owner role required | owner |
+| `PUT /admin/api/operator/library-storage` | owner-bearer | denied | `gateway.library_storage_api.connect_library_storage`; AdminAuthenticator / _require_admin; owner role required | owner |
+| `DELETE /admin/api/operator/library-storage` | owner-bearer | denied | `gateway.library_storage_api.disconnect_library_storage`; AdminAuthenticator / _require_admin; owner role required | owner |
 | `GET /admin/api/operator/engine-folders` | owner-bearer | denied | `gateway.admin_api.get_engine_folders`; AdminAuthenticator / _require_admin; owner role required | owner |
 | `PUT /admin/api/operator/engine-folders` | owner-bearer | denied | `gateway.admin_api.update_engine_folders`; AdminAuthenticator / _require_admin; owner role required | owner |
 | `PUT /admin/api/operator/host-commands` | owner-bearer | denied | `gateway.admin_api.update_host_commands`; AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required | owner |

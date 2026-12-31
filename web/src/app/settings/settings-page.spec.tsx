@@ -145,6 +145,14 @@ function seed(state: State) {
   );
   routes.set("/admin/api/access-plans", reply({ access_plans: [localPlan] }));
   routes.set(
+    "/admin/api/operator/library-storage",
+    reply({
+      revision: "7",
+      here: { path: "/srv/library", files: 5581, bytes: 44_000_000_000 },
+      storage: null,
+    }),
+  );
+  routes.set(
     "/admin/api/settings/sessions",
     reply({
       sessions: { idle_timeout_days: 30, absolute_lifetime_days: 90, step_up_minutes: 15 },
@@ -253,6 +261,7 @@ const SECTIONS = [
   "People and access",
   "Saved words and chats",
   "Receipts",
+  "Where files are kept",
   "Media admission",
   "Computer commands",
   "Engine folders",

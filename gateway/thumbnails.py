@@ -19,7 +19,7 @@ from pathlib import Path
 
 from PIL import __version__ as PILLOW_VERSION, features
 
-from gateway import private_io
+from gateway import library_files, private_io
 from gateway.asset_types import KIND_NAMES, SUFFIX_MEDIA_TYPES, kind_for_media_type
 
 THUMB_QUALITY = 78
@@ -52,8 +52,9 @@ def remove_thumbnail(source: Path | None) -> None:
 
 
 def thumbnail_for(source: Path) -> Path | None:
-    """Return the preview file for ``source``, making it if needed; None if it cannot be made."""
-    if not can_thumbnail(source) or not source.is_file():
+    """Return the preview file for ``source``, making it if needed; None if it cannot be made. A file that is only on the
+    owner's storage is fetched when it has no preview yet."""
+    if not can_thumbnail(source) or not library_files.kept(source):
         return None
     target = thumbnail_path(source)
     if _fresh(target, source):
@@ -65,14 +66,15 @@ def thumbnail_for(source: Path) -> Path | None:
             return target
         with _SLOTS:
             try:
-                return _make(source, target)
+                return _make(library_files.here(source), target)
             except Exception:
                 return None
 
 
 def _fresh(target: Path, source: Path) -> bool:
     try:
-        return target.stat().st_mtime_ns >= source.stat().st_mtime_ns
+        stored = library_files.stat(source)
+        return stored is not None and target.stat().st_mtime_ns >= stored.modified_ns
     except OSError:
         return False
 
