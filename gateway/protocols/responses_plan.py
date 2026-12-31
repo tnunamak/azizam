@@ -49,7 +49,7 @@ def check_media_address(value: Any, field: str) -> None:
     if field == "image_url" and isinstance(value, str) and value.lower().startswith("data:"):
         return
     if not web_address(value):
-        code = "plan_invalid_" + field
+        code = {"image_url": "plan_invalid_image_url", "file_url": "plan_invalid_file_url"}[field]
         raise RequestError(code, client_errors.CODE_REASONS[code], param=field)
 
 

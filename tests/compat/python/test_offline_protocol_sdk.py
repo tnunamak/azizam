@@ -178,8 +178,8 @@ class TestAnthropicRequestCompatibility(unittest.TestCase):
                         "role": "user",
                         "content": [{
                             "type": "document",
-                            # Text documents and PDFs sent as base64 are read now; a web address stays refused.
-                            "source": {"type": "url", "url": "https://example.test/a.pdf"},
+                            # Text documents and PDFs, as data or by address, are read now; an id of a stored file stays refused.
+                            "source": {"type": "file", "file_id": "file_1"},
                         }],
                     }],
                 }
