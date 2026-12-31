@@ -489,7 +489,7 @@ def engine_out_of_use(run):
     modes="/admin/api/engine-modes"
     made=run.expect(run.client.post(modes,headers=run.csrf,json={"name":"Film evening","reason":"The computer is needed for a film.","engines":[run.service["id"]]}),201).json()
     mode=next(m for m in made["modes"] if m["name"]=="Film evening")["id"]
-    run.expect(run.client.post(f"{modes}/{mode}/start",headers=run.csrf,json={"ends_at":int(time.time())+7200}),200)
+    run.expect(run.client.post(f"{modes}/{mode}/start",headers=run.csrf,json={"ends_at":int(time.time())+7200,"switch_back":True}),200)
     refused=run.chat(q,run.key);said=str(refused.json().get("error",{}).get("message"))
     facts=["until about","The computer is needed for a film."]
     rows=[{"name":"request-is-told","ok":refused.status_code==503 and all(f in said for f in facts),"expected":"503, the reason and the planned end","saw":f"{refused.status_code} {said}"}]

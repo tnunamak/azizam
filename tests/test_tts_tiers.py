@@ -242,6 +242,48 @@ class TtsRuntimeFallbackTests(RouteCase):
         self.assertEqual(len(seen), 1)
 
 
+class TtsLanguageTests(RouteCase):
+    """A tier asks only the engines whose record speaks the text's language."""
+
+    PERSIAN = "کتاب‌های من روی میز است."
+
+    def _asked(self, status=200, **body):
+        """The engines that got the request, as (port name, language it was sent), and the answer."""
+        engines = self.cfg["model_aliases"]["speech"]["engines"]
+        engines["supertonic"]["languages"] = ["en", "ar"]
+        engines["omnivoice"]["send_language"] = True
+        names = {self.cfg["backends"][name]["port"]: name for name in ("tts", "tts-supertonic")}
+        if not hasattr(self, "seen"):  # one stand-in for the engines per test
+            self.seen = self.use_upstream(lambda r: httpx.Response(status, content=WAV, headers={"content-type": "audio/wav"}))
+        self.seen.clear()
+        resp = self.client.post("/v1/audio/speech", json={"model": "tts-1", "voice": "nova", "response_format": "wav", **body})
+        return [(names[r.url.port], json.loads(r.content).get("language")) for r in self.seen], resp
+
+    def test_the_first_engine_that_speaks_the_language_is_asked_and_told_it(self) -> None:
+        for body, asked in (
+            ({"input": self.PERSIAN}, [("tts", "fa")]),
+            ({"input": "Good morning"}, [("tts-supertonic", None)]),
+            ({"input": "السلام عليكم"}, [("tts-supertonic", None)]),
+            ({"input": "Good morning", "language": "fa"}, [("tts", "fa")]),
+            ({"input": self.PERSIAN, "language": "ar"}, [("tts-supertonic", "ar")]),
+            ({"input": self.PERSIAN, "model": "supertonic"}, [("tts-supertonic", None)]),
+            ({"input": "Good morning", "model": "omnivoice"}, [("tts", None)]),
+        ):
+            with self.subTest(body=body):
+                seen, resp = self._asked(**body)
+                self.assertEqual((resp.status_code, seen), (200, asked))
+                self.assertNotIn("x-azizam-fallback", resp.headers)
+
+    def test_an_engine_that_does_not_speak_it_is_no_fallback(self) -> None:
+        seen, resp = self._asked(status=503, input=self.PERSIAN)
+        self.assertEqual((resp.status_code, seen), (503, [("tts", "fa")]))
+
+    def test_a_voice_only_another_engine_has_keeps_that_engine(self) -> None:
+        # "f1" is a voice of the first engine alone: with no engine that takes the voice and speaks the language, nothing changes.
+        seen, resp = self._asked(input=self.PERSIAN, voice="F1")
+        self.assertEqual((resp.status_code, seen), (200, [("tts-supertonic", None)]))
+
+
 class TtsStreamingTests(RouteCase):
     def _post(self, **extra):
         payload = {"model": "tts-fast", "voice": "shimmer", "input": "hello", **extra}

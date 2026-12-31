@@ -118,6 +118,7 @@ from gateway import (
     service_registry,
     session_policy,
     speech_voices,
+    text_language,
     step_up,
     video_inputs,
     video_media_job_http,
@@ -5505,6 +5506,7 @@ async def _tts_tier_fallbacks(request: Request) -> tuple[list[tuple[str, str | N
     The engines are empty when the body is not a JSON object, the model is not a tier, or it names
     an engine. A named voice only goes to the engines whose data accept it, so the tier starts with
     the first of them (None when that is the tier's own pick); when none does, the pick refuses it.
+    Of those, only the engines that speak the text's language are asked, if there is one.
     A custom voice only goes to engines that accept one.
     """
     try:
@@ -5528,6 +5530,9 @@ async def _tts_tier_fallbacks(request: Request) -> tuple[list[tuple[str, str | N
                  if speech_voices.resolve_voice(specs[engine], aliases, requested_voice) is not None]
     if not accepting:
         return tier[:1], notes, None
+    language = text_language.spoken_language(body_json)
+    accepting = [(engine, service) for engine, service in accepting
+                 if speech_voices.speaks(specs[engine], language)] or accepting
     return accepting, notes, accepting[0][0] if accepting[0][0] != alias.engine else None
 
 
@@ -5661,6 +5666,10 @@ async def _proxy_tts_once(request: Request, auth_context: AuthContext, *, model_
                     return service_response
                 headers = prepare_downstream_headers(request.headers, auth_context, tts_service_id)
         body_json["model"] = model_resolution.effective_model or tts_backend_model()
+        if engine is not None and not body_json.get("language") and bool_from_config(engine.get("send_language"), False):
+            language = text_language.spoken_language(body_json)
+            if language:
+                body_json["language"] = language
 
         engine_streams = engine is not None and bool_from_config(engine.get("streaming"), False)
         if engine_streams:

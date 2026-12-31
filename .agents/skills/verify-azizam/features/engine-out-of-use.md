@@ -8,7 +8,7 @@
 
 ## How to get to it (user POV)
 
-Make a mode on the page **Engines**, for example for a film evening, and start it with an end time.
+Make a mode on the page **Engines**, for example for a film evening, and start it with an end time at which it goes back to normal by itself. Without that, people are told no time.
 
 ## Driving it with the harness
 
