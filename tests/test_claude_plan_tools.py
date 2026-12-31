@@ -615,3 +615,29 @@ def test_invalid_pdf_result_is_refused_before_the_run(env):
     response = run(dispatch(env, request, surface="responses"))
     assert response.status_code == 400 and body_of(response)["error"]["param"] == "file_data"
     assert not runs(env)
+
+
+def test_strict_calls_are_checked_before_any_arguments_reach_the_app(env):
+    from tests.test_claude_plan_runner import read_stream
+    connect(env)
+    schema = {"type": "object", "properties": {"x": {"const": 0}}, "required": ["x"]}
+    request = body(tools=[{"type": "function", "function": {"name": "lookup", "strict": True, "parameters": schema}}])
+
+    async def check():
+        try:
+            valid = await read_stream(await dispatch(env, {**request, "stream": True}))
+            chunks = [json.loads(line[6:]) for line in valid.splitlines() if line.startswith("data: {")]
+            calls = [call for chunk in chunks for choice in chunk["choices"]
+                     for call in choice["delta"].get("tool_calls", [])]
+            assert json.loads("".join(call["function"]["arguments"] for call in calls)) == {"x": 0}
+            await runner.RUNNER.close_parks()
+            env.scenario(tool_count=2)  # x=0 followed by x=1, which fails the schema
+            invalid = await read_stream(await dispatch(env, {**request, "stream": True}))
+            assert "plan_strict_tool_mismatch" in invalid and "tool_calls" not in invalid
+            assert not runner.RUNNER._parks
+            failed = await dispatch(env, request)
+            assert failed.status_code == 502 and body_of(failed)["error"]["code"] == "plan_strict_tool_mismatch"
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())

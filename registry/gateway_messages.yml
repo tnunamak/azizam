@@ -146,6 +146,8 @@ tables:
     422: The engine could not process the request.
     429: The engine is busy or limiting requests. Try again later.
   client_code_reasons:
+    plan_strict_tools_unsupported: Each function with strict set to true needs a unique name and a valid parameters schema.
+    plan_strict_tool_mismatch: The model returned arguments that do not match the tool's strict parameters schema. Try another model.
     plan_invalid_image_url: The gateway could not read image_url as a public picture within the download limits. Send an inline picture instead.
     plan_invalid_file_url: The gateway could not read file_url as a public PDF within the download limits. Send the PDF in file_data instead.
     plan_invalid_tool_file: A tool result must supply a PDF in file_data or file_url within the message size limit.

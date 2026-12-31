@@ -41,6 +41,7 @@ from typing import Any, TYPE_CHECKING
 
 import jsonschema
 from PIL import Image
+from referencing import Registry
 
 from gateway.protocols import responses_plan, mcp_park
 from gateway.provider_protocols import REQUEST_PROTOCOLS, DiscoveryError, RequestError
@@ -218,8 +219,6 @@ def _tools(body: Mapping[str, Any], *, responses: bool = False) -> list[dict]:
         function = {k: v for k, v in tool.items() if k != "type"} if responses else tool.get("function")
         if not isinstance(function, Mapping) or not isinstance(function.get("name"), str) or not function["name"]:
             raise RequestError("plan_tool_type_unsupported", "A function needs a name.", param="tools")
-        if function.get("strict") is True:
-            raise RequestError("plan_strict_tools_unsupported", "Strict tool schemas are not supported.", param="tools")
         out.append({"type": "function", "function": dict(function)})
     if choice in (None, "auto", "none"):
         return [] if choice == "none" else out
@@ -233,6 +232,27 @@ def _tools(body: Mapping[str, Any], *, responses: bool = False) -> list[dict]:
                 return selected
     code = "plan_tool_choice_unsupported"
     raise RequestError(code, client_errors.CODE_REASONS[code], param="tool_choice")
+
+
+def _strict_validators(tools: list[dict]) -> dict:
+    """The client offers inputSchema, but only the gateway sees the arguments before an app can run them."""
+    functions = [tool["function"] for tool in tools]
+    validators = {}
+    for function in functions:
+        if function.get("strict") is not True:
+            continue
+        name, schema = function["name"], function.get("parameters")
+        try:
+            if not isinstance(schema, Mapping) or sum(f["name"] == name for f in functions) != 1:
+                raise ValueError
+            validator = jsonschema.validators.validator_for(schema)
+            validator.check_schema(schema)
+            # An empty registry resolves in-document references and never retrieves another document.
+            validators[name] = validator(schema, registry=Registry())
+        except Exception:  # caller-controlled schema depth, dialect and types
+            code = "plan_strict_tools_unsupported"
+            raise RequestError(code, client_errors.CODE_REASONS[code], param="tools") from None
+    return validators
 
 
 # The binary answers through a tool of this name when it gets a schema; its result event then holds the JSON as text.
@@ -1122,6 +1142,7 @@ class _Run:
 
     async def _read_run(self, plan, deadline, initialized=True):
         process = self._process
+        strict = self._payload["strict_validators"]
         error_code: str | None = None
         rate_limited = False
         loop = asyncio.get_running_loop()
@@ -1190,6 +1211,8 @@ class _Run:
                     item = {"type": "function_call", "id": block["id"], "call_id": block["id"], "name": name,
                             "arguments": json.dumps(block["input"]) if block.get("input") else "", "status": "in_progress"}
                     self._blocks[index] = item
+                    if strict:
+                        continue
                     for piece in self._open():
                         yield piece
                     yield _sse({"type": "response.output_item.added", "output_index": len(self._blocks), "item": dict(item)})
@@ -1197,15 +1220,25 @@ class _Run:
                         and index in self._blocks:
                     item = self._blocks[index]
                     item["arguments"] += delta.get("partial_json", "")
+                    if strict:
+                        continue
                     yield _sse({"type": "response.function_call_arguments.delta", "item_id": item["id"],
                                 "output_index": list(self._blocks).index(index) + 1, "delta": delta.get("partial_json", "")})
                 elif self._park and event_type == "content_block_stop" and index in self._blocks:
                     item = self._blocks[index]
-                    args = json.loads(item["arguments"] or "{}")
+                    try:
+                        args = json.loads(item["arguments"] or "{}", parse_constant=responses_plan._reject_non_json_constant)
+                        if item["name"] in strict:
+                            await asyncio.to_thread(strict[item["name"]].validate, args)
+                    except Exception:  # malformed JSON, mismatch or an unresolved schema reference
+                        yield self._failed("plan_strict_tool_mismatch" if strict else "runner_exited", self._step_usage())
+                        return
                     item["arguments"] = json.dumps(args, separators=(",", ":"))
                     item["status"] = "completed"
                     self._calls[item["call_id"]] = item
                     self._park.expect(item["call_id"], item["name"], args)
+                    if strict:
+                        continue
                     yield _sse({"type": "response.function_call_arguments.done", "item_id": item["id"],
                                 "output_index": list(self._blocks).index(index) + 1, "arguments": item["arguments"]})
                     yield _sse({"type": "response.output_item.done", "output_index": list(self._blocks).index(index) + 1, "item": dict(item)})
@@ -1214,6 +1247,18 @@ class _Run:
                     if self._step_calls and isinstance(raw.get("usage"), Mapping):
                         self._step_calls[-1].update(raw["usage"])
                 elif self._park and event_type == "message_stop" and self._stop_reason == "tool_use" and self._calls:
+                    if strict:
+                        # Release a parallel group together, only after every call has passed its schema.
+                        for piece in self._open():
+                            yield piece
+                        for position, call in enumerate(self._calls.values(), 1):
+                            yield _sse({"type": "response.output_item.added", "output_index": position,
+                                        "item": {**call, "status": "in_progress", "arguments": ""}})
+                            yield _sse({"type": "response.function_call_arguments.delta", "item_id": call["id"],
+                                        "output_index": position, "delta": call["arguments"]})
+                            yield _sse({"type": "response.function_call_arguments.done", "item_id": call["id"],
+                                        "output_index": position, "arguments": call["arguments"]})
+                            yield _sse({"type": "response.output_item.done", "output_index": position, "item": call})
                     self._note_answered()
                     await self._runner._park_run(self)
                     for piece in self._completed(self._step_usage()):
@@ -1386,6 +1431,7 @@ class ClaudeCodeRunner:
         _check_turns(payload["turns"], "input" if surface == "responses" else "messages")
         payload["stream"] = bool(body.get("stream"))
         payload["require_tool"] = body.get("tool_choice") not in (None, "auto", "none")
+        payload["strict_validators"] = _strict_validators(payload["tools"])
         return payload
 
     def apply_model_facts(self, surface: str, payload: dict[str, Any], advertised: list[str],

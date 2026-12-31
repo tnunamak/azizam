@@ -1250,6 +1250,7 @@ def _translate_tool_decl(tool: Any) -> dict[str, Any]:
             "name": name,
             "description": description,
             "parameters": schema,
+            **({"strict": tool["strict"]} if "strict" in tool else {}),
         },
     }
 

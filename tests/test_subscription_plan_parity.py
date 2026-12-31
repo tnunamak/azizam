@@ -327,3 +327,14 @@ def test_tool_file_url_is_sent_as_pdf_data(plan, monkeypatch):
     assert chat.bodies[0]["input"][-1]["output"] == [
         {"type": "input_file", "filename": "bill.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQ="}]
     assert "file_url" in output[0]
+
+
+def test_messages_strict_tools_reach_the_plan(plan):
+    from gateway.protocols import anthropic
+    service, chat, ident, access = plan
+    schema = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
+    request = anthropic.messages_request_to_canonical({
+        "model": MODEL, "max_tokens": 100, "messages": [{"role": "user", "content": "look"}],
+        "tools": [{"name": "lookup", "strict": True, "input_schema": schema}]})
+    send(service, ident, access, "chat", request)
+    assert chat.bodies[0]["tools"] == [{"type": "function", "name": "lookup", "parameters": schema, "strict": True}]

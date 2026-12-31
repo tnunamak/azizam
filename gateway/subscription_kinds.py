@@ -89,7 +89,7 @@ class SubscriptionKind:
 
     def refusal_for_failed(self, code: str | None) -> Refusal:
         """The refusal for a ``response.failed`` event: its code names the status, else a plain upstream error."""
-        if code == "plan_tool_choice_unmet":
+        if code in ("plan_tool_choice_unmet", "plan_strict_tool_mismatch"):
             from gateway.client_errors import CODE_REASONS
             return Refusal(502, code, CODE_REASONS[code])
         return self.refusal_for(self.failed_codes.get(code or "", 502), code)
