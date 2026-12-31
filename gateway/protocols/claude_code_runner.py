@@ -1715,7 +1715,10 @@ class ClaudeCodeRunner:
                 if valid and set(ids) < set(park._calls):
                     missing = sorted(set(park._calls) - set(ids))
                     raise RequestError("plan_tool_results_missing", "Missing tool results: " + ", ".join(missing), param="input")
-                if not valid or set(ids) != set(park._calls) or len(ids) != len(set(ids)) or payload.get("rebuild_results"):
+                # A model does not obey an instruction inside a tool result. A demanded call therefore needs a new
+                # turn, where _one_run puts the instruction in the caller's message.
+                if (not valid or set(ids) != set(park._calls) or len(ids) != len(set(ids))
+                        or payload.get("rebuild_results") or payload.get("require_tool")):
                     await park._stop()
                     park._discard_unremembered_sessions()
                     continue
@@ -1741,7 +1744,6 @@ class ClaudeCodeRunner:
                 park.started = "continued"
                 park.headers["x-plan-turn-start"] = park.started
                 park._current_plan.turns = list(payload["turns"])
-                instruction = park._tool_instruction()
                 for call_id, content in payload.get("shown_results", results):
                     # Responses input_text/input_image parts use the same MCP content contract as Chat.
                     if isinstance(content, list):
@@ -1749,9 +1751,6 @@ class ClaudeCodeRunner:
                                    {"type": "image_url", "image_url": {"url": _image_address(p.get("image_url"))}}
                                    if p.get("type") == "input_image" else p
                                    for p in content]
-                    # The waiting process accepts the next step only through MCP. Add the instruction once.
-                    if instruction and call_id == ids[-1]:
-                        content = [*(content if isinstance(content, list) else [content]), instruction]
                     park._park.resolve(call_id, content)
                 return _NoClient(), _Segment(park)
         return _NoClient(), _Segment(_Run(self, kind, payload, credential, busy=not self._take(kind)))
