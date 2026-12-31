@@ -5,7 +5,7 @@ import json
 import pytest
 
 from gateway.protocols import claude_code_runner as runner, mcp_park
-from tests.test_claude_plan_runner import (env, connect, dispatch, body_of, runs, run, MODEL, alive)
+from tests.test_claude_plan_runner import (env, connect, dispatch, body_of, runs, run, MODEL, alive, _tiny_replay_png)
 
 TOOLS = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
 
@@ -245,7 +245,7 @@ def test_streaming_argument_deltas(env):
 
 
 @pytest.mark.parametrize("content", ["text", [{"type": "text", "text": "parts"},
-    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]])
+    {"type": "image_url", "image_url": {"url": "DATA:image/png;BASE64," + _tiny_replay_png(1)}}]])
 def test_tool_result_content(env, content):
     connect(env)
     async def check():
@@ -563,3 +563,55 @@ def test_any_requires_a_call_even_when_the_model_answers_in_words(env):
             await runner.RUNNER.close_parks()
             await mcp_park.close()
     run(check())
+
+
+def test_a_pdf_result_continues_with_a_document_instead_of_file_text(env, monkeypatch):
+    import base64
+    from gateway import media_fetch
+    connect(env)
+    pdf = base64.b64encode(b"%PDF-1.4 test").decode()
+    picture = _tiny_replay_png(3)
+
+    async def fetch(url, **options):
+        assert options["public_only"] and options["limit"] and options["timeout"]
+        assert url == "https://example.test/shot"
+        return media_fetch.FetchedMedia(base64.b64decode(picture), "shot", "image/png")
+
+    monkeypatch.setattr(media_fetch, "safe_fetch_media", fetch)
+
+    async def check():
+        try:
+            message = body_of(await dispatch(env, body()))["choices"][0]["message"]
+            follow = follow_up(message)
+            follow["messages"][-1]["content"] = [
+                {"type": "image_url", "image_url": {"url": "https://example.test/shot"}},
+                {"type": "file", "file": {"file_data": "data:application/pdf;base64," + pdf}}]
+            env.scenario(tool_rounds=0)
+            assert (await dispatch(env, follow)).status_code == 200
+            sent = runs(env)[-1]["stdin"][0]["message"]["content"]
+            assert [(b["type"], b["source"]["data"]) for b in sent if "source" in b] == [
+                ("image", picture), ("document", pdf)]
+            assert pdf not in "".join(b.get("text", "") for b in sent)
+            assert not runner.RUNNER._parks
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_a_private_tool_image_is_refused_before_the_run(env):
+    connect(env)
+    request = {"model": MODEL, "input": [{"type": "function_call_output", "call_id": "c",
+               "output": [{"type": "input_image", "image_url": "https://127.0.0.1/private"}]}]}
+    response = run(dispatch(env, request, surface="responses"))
+    assert response.status_code == 400 and body_of(response)["error"]["param"] == "image_url"
+    assert not runs(env)
+
+
+def test_invalid_pdf_result_is_refused_before_the_run(env):
+    connect(env)
+    request = {"model": MODEL, "input": [{"type": "function_call_output", "call_id": "c",
+               "output": [{"type": "input_file", "file_data": "data:application/pdf;base64,AAAA"}]}]}
+    response = run(dispatch(env, request, surface="responses"))
+    assert response.status_code == 400 and body_of(response)["error"]["param"] == "file_data"
+    assert not runs(env)

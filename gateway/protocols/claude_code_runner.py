@@ -578,8 +578,21 @@ def _replay_picture(part: dict[str, Any], most: int | None = None) -> dict[str, 
     return {"type": _PICTURE_BLOCK, "source": {"type": "base64", "media_type": _REPLAY_IMAGE_TYPES[str(picture.format)], "data": data}}
 
 
-def _result_replay_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
-    """Keep the original JSON text except for typed data-URL pictures, which become numbered marks."""
+def _pdf_block(url: Any) -> dict[str, Any] | None:
+    match = _PDF.fullmatch(url.strip()) if isinstance(url, str) else None
+    if not match:
+        return None
+    data = "".join(match[1].split())
+    try:
+        if not base64.b64decode(data, validate=True).startswith(b"%PDF-"):
+            return None
+    except ValueError:
+        return None
+    return {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": data}}
+
+
+def _result_replay_fragments(text: str, *, current: bool = False) -> list[str | tuple[str, dict[str, Any] | None]]:
+    """Keep the result JSON around typed pictures and PDF documents, in their original order."""
     try:
         call_id, content = json.loads(text)
     except (ValueError, TypeError):
@@ -601,11 +614,14 @@ def _result_replay_fragments(text: str) -> list[str | tuple[str, dict[str, Any] 
         if isinstance(url, str) and url.strip().lower().startswith("data:"):
             pictures += 1
             # A very long data URL is already too large to replay; do not decode it.
-            block = _replay_picture(image_part) if len(url) <= _MAX_ONE_REPLAY_IMAGE_BYTES + 128 else None
+            limit = _MAX_ONE_IMAGE_BYTES if current else _MAX_ONE_REPLAY_IMAGE_BYTES
+            block = _replay_picture(image_part, limit) if len(url) <= limit + 128 else None
             fragments.append((f"picture {pictures}", block))
         elif isinstance(part, dict) and part.get("type") in _FILE_PARTS:
             files += 1
-            fragments.append(json.dumps(mcp_park.FILE_MARK))
+            file = part.get("file") if part["type"] == "file" else part
+            block = _pdf_block(file.get("file_data")) if isinstance(file, Mapping) else None
+            fragments.append((f"file {files}", block))
         else:
             fragments.append(json.dumps(part, sort_keys=True))
     fragments.append("]]" if is_list else "]")
@@ -624,13 +640,7 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
             continue
         if part["type"] == "file":
             files += 1
-            data = "".join(part["file"]["file_data"].split(",", 1)[1].split())
-            try:
-                whole = base64.b64decode(data, validate=True).startswith(b"%PDF-")
-            except ValueError:
-                whole = False
-            fragments.append((f"file {files}", {"type": "document", "source": {
-                "type": "base64", "media_type": "application/pdf", "data": data}} if whole else None))
+            fragments.append((f"file {files}", _pdf_block(part["file"]["file_data"])))
             continue
         pictures += 1
         address = part["image_url"]["url"]
@@ -693,7 +703,7 @@ class _RefusedPictures:
         self._entries.clear()
 
 
-def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures: bool = True,
+def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures: bool = True, result_count: int = 0,
                        refused: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Rebuild only unheld turns; text-only block boundaries stay unchanged for cache reuse. Without ``pictures`` each
     one is only its mark, and so is one whose content is in ``refused``. New user messages alone are sent as they are,
@@ -702,8 +712,9 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
     start = "The conversation went on" if resumed else "The conversation so far"
     ask = "Go on from the last result." if turns[-1][0] == "result" else "Answer the last user turn."
     groups: list[list[str | tuple[str, dict[str, Any] | None]]] = [[] if plain else [f"{start}, oldest turn first. {ask}"]]
-    for role, text in turns:
-        fragments = (_result_replay_fragments(text) if role == "result" else _user_fragments(text) if role == _USER_PARTS
+    for index, (role, text) in enumerate(turns):
+        fragments = (_result_replay_fragments(text, current=index >= len(turns) - result_count) if role == "result"
+                     else _user_fragments(text) if role == _USER_PARTS
                      else [text])
         groups.append(fragments if plain else [f"[{'user' if role in _USER_ROLES else role}]\n", *fragments])
     # Keep the newest pictures which fit both budgets, without moving a picture away from its mark.
@@ -712,13 +723,15 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
     read = 0
     # The message to answer now was checked against its own, wider limits: all of its pictures go.
     now = [part for part in groups[-1] if isinstance(part, tuple)] if turns[-1][0] == _USER_PARTS else []
+    if result_count:
+        now = [part for group in groups[-result_count:] for part in group if isinstance(part, tuple)]
     most = max(_MAX_REPLAY_PICTURES, len(now))
     remaining = max(_MAX_REPLAY_IMAGE_BYTES, sum(map(_picture_size, now))) if pictures else 0
     for group in reversed(groups):
         for fragment in reversed(group):
             if isinstance(fragment, tuple) and fragment[1] is not None:
                 block = fragment[1]
-                if refused and _picture_digest(block) in refused:
+                if refused and _picture_digest(block) in refused and not (result_count and fragment in now):
                     broken.add(id(block))
                     continue
                 size = _picture_size(fragment)
@@ -1250,7 +1263,8 @@ class _Run:
                             and _DEAD_ADDRESS.search(str(event.get("result") or "")):
                         yield "address_dead"
                         return
-                    if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation:
+                    if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation \
+                            and not self._payload.get("media_results") and not any(b["type"] == "document" for b in plan.blocks):
                         said = str(event.get("result") or "")
                         if _REFUSED_PICTURE.search(said) and not _TOO_LONG.search(said):
                             self._doubted = plan
@@ -1344,8 +1358,24 @@ class ClaudeCodeRunner:
         payload = _responses_payload(body) if surface == "responses" else _chat_payload(body)
         turns = list(payload["turns"])
         result_ids = []
+        has_file = has_image = False
         while turns and turns[-1][0] == "result":
-            result_ids.append(json.loads(turns.pop()[1])[0])
+            call_id, content = json.loads(turns.pop()[1])
+            result_ids.append(call_id)
+            parts = content if isinstance(content, list) else [content]
+            has_file |= any(isinstance(p, Mapping) and p.get("type") in _FILE_PARTS for p in parts)
+            has_image |= any(isinstance(p, Mapping) and p.get("type") in _PICTURE_PARTS for p in parts)
+        if has_file or has_image:
+            # Check the entire current step before handing it to MCP or rebuilding its transcript.
+            result_media = [p for _, text in payload["turns"][-len(result_ids):]
+                            for p in _result_replay_fragments(text, current=True) if isinstance(p, tuple)]
+            if (len(result_media) > _MAX_SENT_PICTURES or sum(map(_picture_size, result_media)) > _MAX_SENT_IMAGE_BYTES
+                    or any(block is None or not _is_whole_picture(block) for _, block in result_media)):
+                code = "plan_invalid_tool_file" if has_file else "plan_invalid_image_url"
+                raise RequestError(code, client_errors.CODE_REASONS[code], param="file_data" if has_file else "image_url")
+            payload["media_results"] = len(result_ids)
+            # MCP has no document block. Send a step containing a PDF through the transcript.
+            payload["document_results"] = has_file
         call_ids = []
         while turns and turns[-1][0] == "call":
             call_ids.append(json.loads(turns.pop()[1])[0])
@@ -1429,6 +1459,7 @@ class ClaudeCodeRunner:
         if any(role != "user" for role, _ in new):  # a transcript, or pictures
             # Reading pictures takes up to seconds, and every other request waits for this event loop.
             blocks = await asyncio.to_thread(_transcript_blocks, new, resumed=resume is not None, pictures=pictures,
+                                             result_count=payload.get("media_results", 0),
                                              refused=self._refused_pictures.of(keys[1]))
         else:
             blocks = [{"type": "text", "text": text} for _, text in new]
@@ -1544,7 +1575,7 @@ class ClaudeCodeRunner:
                 if valid and set(ids) < set(park._calls):
                     missing = sorted(set(park._calls) - set(ids))
                     raise RequestError("plan_tool_results_missing", "Missing tool results: " + ", ".join(missing), param="input")
-                if not valid or set(ids) != set(park._calls) or len(ids) != len(set(ids)):
+                if not valid or set(ids) != set(park._calls) or len(ids) != len(set(ids)) or payload.get("document_results"):
                     await park._stop()
                     park._discard_unremembered_sessions()
                     continue

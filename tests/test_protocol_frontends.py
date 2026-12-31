@@ -346,9 +346,7 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
         for data in ("", None):
             with self.assertRaises(anthro.AnthropicTranslationError):
                 self._user_message([{**pdf, "source": {**pdf["source"], "data": data}}])
-        with self.assertRaises(anthro.AnthropicTranslationError) as caught:
-            self._tool_message({"content": [pdf]})
-        self.assertIn("'document' at messages[2].content[0].content[0]", str(caught.exception))
+        self.assertEqual(self._tool_message({"content": [pdf]})["content"], [part])
         big = {**pdf, "source": {**pdf["source"], "data": "A" * 700_000}}
         tokens = anthro.estimate_count_tokens({"model": "m", "messages": [{"role": "user", "content": [big]}]})["input_tokens"]
         self.assertTrue(10_000 < tokens < 20_000, tokens)
@@ -360,6 +358,10 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
                 with self.assertRaises(anthro.AnthropicTranslationError) as caught:
                     self._user_message([{"type": "text", "text": "a"}, {"type": "document", "source": source}])
                 self.assertIn("unsupported content block type 'document' at messages[0].content[1]", str(caught.exception))
+                if source["type"] == "url":
+                    part = self._tool_message({"content": [{"type": "document", "source": source}]})["content"][0]
+                    self.assertEqual(part["file"]["file_url"], source["url"])
+                    continue
                 with self.assertRaises(anthro.AnthropicTranslationError) as caught:
                     self._tool_message({"content": [{"type": "document", "source": source}]})
                 self.assertIn("'document' at messages[2].content[0].content[0]", str(caught.exception))

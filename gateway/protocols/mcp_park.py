@@ -20,7 +20,7 @@ from gateway import transport_budgets
 MAX_BODY_BYTES = transport_budgets.section("mcp_park")["max_body_bytes"]   # registry/transport_budgets.yml
 _PREFIX = "mcp__caller__"
 # In place of a file in a tool result: its bytes as text would fill the conversation and tell the model nothing.
-FILE_MARK = "[file not shown: this model reads files only in user messages]"
+FILE_MARK = "[file not shown]"
 
 
 def _canonical(value: Any) -> str:
@@ -34,10 +34,11 @@ def _result(content: Any, is_error: bool = False) -> dict:
             parts.append({"type": "text", "text": str(part.get("text", ""))})
         elif isinstance(part, dict) and part.get("type") == "image_url":
             image = part.get("image_url")
-            url = image.get("url", "") if isinstance(image, dict) else ""
-            match = re.fullmatch(r"data:([^;,]+);base64,([A-Za-z0-9+/=\s]*)", url) if isinstance(url, str) else None
+            url = image.get("url", "") if isinstance(image, dict) else image
+            match = re.fullmatch(r"data:([^;,]+)(?:;[^;,]*)*;base64,([A-Za-z0-9+/=\s]*)",
+                                 url.strip(), re.IGNORECASE) if isinstance(url, str) else None
             if match:
-                parts.append({"type": "image", "data": match[2], "mimeType": match[1]})
+                parts.append({"type": "image", "data": "".join(match[2].split()), "mimeType": match[1].lower()})
             else:
                 parts.append({"type": "text", "text": _canonical(part)})
         elif isinstance(part, dict) and part.get("type") in ("file", "input_file"):

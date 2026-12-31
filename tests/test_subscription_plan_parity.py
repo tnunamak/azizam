@@ -310,3 +310,20 @@ def test_an_image_tool_result_goes_to_the_plan_as_input_image():
 def test_a_text_tool_result_stays_one_string():
     assert _tool_output("done") == "done"
     assert _tool_output([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "ab"
+
+
+def test_tool_file_url_is_sent_as_pdf_data(plan, monkeypatch):
+    from gateway import media_fetch
+    service, chat, ident, access = plan
+
+    async def fetch(url, **options):
+        assert url == "https://example.test/bill.pdf" and options["public_only"]
+        return media_fetch.FetchedMedia(b"%PDF-1.4", "bill.pdf", "application/pdf")
+
+    monkeypatch.setattr(media_fetch, "safe_fetch_media", fetch)
+    output = [{"type": "input_file", "file_url": "https://example.test/bill.pdf"}]
+    send(service, ident, access, "responses", {"model": MODEL, "input": [
+        {"type": "function_call_output", "call_id": "c", "output": output}]})
+    assert chat.bodies[0]["input"][-1]["output"] == [
+        {"type": "input_file", "filename": "bill.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQ="}]
+    assert "file_url" in output[0]

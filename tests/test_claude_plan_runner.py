@@ -606,16 +606,29 @@ def test_a_picture_the_model_service_would_refuse_is_only_a_mark(monkeypatch):
     assert [b["type"] for b in blocks("data:image/png;base64," + good)] == ["text"]
 
 
-def _rebuilt_chat(env, *pictures):
+def _rebuilt_chat(env, *pictures, current=False):
     parts = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + data}} for data in pictures]
     return run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "look"},
         {"role": "assistant", "content": None, "tool_calls": [{"id": "call1", "type": "function",
                                                                "function": {"name": "shot", "arguments": "{}"}}]},
-        {"role": "tool", "tool_call_id": "call1", "content": parts}]}))
+        {"role": "tool", "tool_call_id": "call1", "content": parts},
+        *([] if current else [{"role": "user", "content": "look again"}])]}))
 
 
 def _sent(entry):
     return entry["stdin"][0]["message"]["content"]
+
+
+def test_new_tool_pictures_survive_replay_limits_or_fail_as_a_group(env, monkeypatch):
+    connect(env)
+    monkeypatch.setattr(claude_code_runner, "_MAX_ONE_REPLAY_IMAGE_BYTES", 1)
+    data = _tiny_replay_png(12)
+    assert _rebuilt_chat(env, data, current=True).status_code == 200
+    assert [b["source"]["data"] for b in _sent(runs(env)[0]) if b["type"] == "image"] == [data]
+    env.scenario(refuse_pictures=True)
+    assert _rebuilt_chat(env, data, current=True).status_code >= 400
+    assert _rebuilt_chat(env, data, "!!!", current=True).status_code == 400
+    assert len(runs(env)) == 2
 
 
 def test_a_chat_whose_pictures_are_refused_goes_on_once_without_them(env):
@@ -1612,9 +1625,11 @@ def test_a_wrong_usage_read_row_is_refused_at_load(change):
         claude_code_runner.RUNNER.validate({**KIND.row, "runner": runner}, source="test")
 
 
-def test_a_file_in_an_old_tool_result_is_a_mark_and_not_its_bytes():
+def test_a_broken_file_in_an_old_tool_result_is_a_mark_and_not_its_bytes():
     for part in ({"type": "file", "file": {"file_data": "data:application/pdf;base64,JVBE"}},
                  {"type": "input_file", "file_data": "data:application/pdf;base64,JVBE"}):
-        said = "".join(claude_code_runner._result_replay_fragments(json.dumps(["c1", [part, {"type": "text", "text": "a"}]])))
-        assert "file not shown" in said and "JVBE" not in said
+        blocks = claude_code_runner._transcript_blocks(
+            [("result", json.dumps(["c1", [part, {"type": "text", "text": "a"}]]))], resumed=False)
+        said = blocks[-1]["text"].split("\n", 1)[1]
+        assert "file 1 unavailable" in said and "JVBE" not in said
         assert json.loads(said)[0] == "c1" and json.loads(said)[1][1] == {"type": "text", "text": "a"}
