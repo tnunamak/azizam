@@ -642,3 +642,38 @@ def test_strict_calls_are_checked_before_any_arguments_reach_the_app(env):
             await runner.RUNNER.close_parks()
             await mcp_park.close()
     run(check())
+
+
+def test_schema_patterns_have_a_deadline_for_answers_and_strict_tools(env, monkeypatch):
+    from gateway import plan_schemas
+    connect(env)
+    schema = {"type": "object", "patternProperties": {"^x$": {"type": "integer"}}}
+    tool_request = body(tools=[{"type": "function", "function": {
+        "name": "lookup", "strict": True, "parameters": schema}}])
+    answer_request = body(tools=[], response_format={"type": "json_schema", "json_schema": {
+        "name": "reply", "schema": {"properties": {"answer": {"pattern": ".+"}}}}})
+
+    async def check():
+        try:
+            assert (await dispatch(env, answer_request)).status_code == 200
+            assert (await dispatch(env, tool_request)).status_code == 200
+            await runner.RUNNER.close_parks()
+            # The hermetic runner forbids signalling even a child. Simulate only the timeout from subprocess.run.
+            import subprocess
+            original = subprocess.run
+
+            def expire(command, **options):
+                if command[-1] != plan_schemas.__file__:
+                    return original(command, **options)
+                assert 0 < options["timeout"] <= 5
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+
+            monkeypatch.setattr(subprocess, "run", expire)
+            for request in (answer_request, tool_request):
+                failed = await dispatch(env, request)
+                assert failed.status_code == 502 and body_of(failed)["error"]["code"] == "plan_schema_check_timeout"
+                assert not runner.RUNNER._parks
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())

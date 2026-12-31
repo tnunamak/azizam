@@ -45,7 +45,7 @@ from referencing import Registry
 
 from gateway.protocols import responses_plan, mcp_park
 from gateway.provider_protocols import REQUEST_PROTOCOLS, DiscoveryError, RequestError
-from gateway import client_errors, transport_budgets
+from gateway import client_errors, plan_schemas, transport_budgets
 from gateway.reasoning_efforts import capped_effort
 from gateway.subscription_kinds import Refusal, SubscriptionKind, epoch_of, usage_percent, usage_reset_at
 
@@ -265,13 +265,10 @@ _SCHEMA_TOOL = "StructuredOutput"
 _MAX_SCHEMA_BYTES = 100_000  # it travels as one command-line value, which Linux ends at 128 KiB
 
 
-def _matches_schema(text: Any, encoded_schema: str) -> bool:
-    try:
-        schema = json.loads(encoded_schema)
-        answer = json.loads(text, parse_constant=responses_plan._reject_non_json_constant)
-        return jsonschema.validators.validator_for(schema)(schema, registry=Registry()).is_valid(answer)
-    except Exception:  # malformed output or a reference the validator could not resolve
-        return False
+def _validate_answer(text: Any, encoded_schema: str) -> None:
+    schema = json.loads(encoded_schema)
+    answer = json.loads(text, parse_constant=responses_plan._reject_non_json_constant)
+    plan_schemas.validate(jsonschema.validators.validator_for(schema)(schema, registry=Registry()), answer)
 
 
 def _answer_schema(fmt: Any, *, param: str) -> str | None:
@@ -1308,7 +1305,10 @@ class _Run:
                     try:
                         args = json.loads(item["arguments"] or "{}", parse_constant=responses_plan._reject_non_json_constant)
                         if item["name"] in strict:
-                            await asyncio.to_thread(strict[item["name"]].validate, args)
+                            await asyncio.to_thread(plan_schemas.validate, strict[item["name"]], args)
+                    except TimeoutError:
+                        yield self._failed("plan_schema_check_timeout", self._step_usage())
+                        return
                     except Exception:  # malformed JSON, mismatch or an unresolved schema reference
                         yield self._failed("plan_strict_tool_mismatch" if strict else "runner_exited", self._step_usage())
                         return
@@ -1399,10 +1399,15 @@ class _Run:
                     # Only a completed caller tool_use can satisfy tool_choice. It returns at message_stop above.
                     yield self._failed("plan_tool_choice_unmet", usage)
                     return
-                if self._payload.get("schema") and not await asyncio.to_thread(
-                        _matches_schema, event.get("result"), self._payload["schema"]):
-                    yield self._failed("plan_answer_schema_mismatch", usage)
-                    return
+                if self._payload.get("schema"):
+                    try:
+                        await asyncio.to_thread(_validate_answer, event.get("result"), self._payload["schema"])
+                    except TimeoutError:
+                        yield self._failed("plan_schema_check_timeout", usage)
+                        return
+                    except Exception:  # malformed output, mismatch or unresolved schema reference
+                        yield self._failed("plan_answer_schema_mismatch", usage)
+                        return
                 pieces = self._delta(event["result"]) if not self._text and isinstance(event.get("result"), str) \
                     and event["result"] else []
                 # The result counts the whole turn. A continued run already reported its earlier steps' calls, so

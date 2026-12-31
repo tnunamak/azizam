@@ -1,13 +1,30 @@
-"""Check references in each plan schema without expanding or retrieving documents."""
+"""Check local references and validate plan results without retrieving other documents."""
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from collections.abc import Mapping
 
+import jsonschema
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
-from gateway import client_errors
-from gateway.provider_protocols import RequestError
+_PATTERN_TIMEOUT_SECONDS = 3
+
+
+def validate(validator, value) -> None:
+    """A Python regex can hold the interpreter lock. Only a separate process can stop a slow match."""
+    encoded = json.dumps(validator.schema)
+    if '"pattern"' not in encoded and '"patternProperties"' not in encoded:
+        validator.validate(value)
+        return
+    # No app data on the command line, inherited credentials or untrusted diagnostics.
+    try:
+        subprocess.run([sys.executable, "-I", __file__], env={}, input=f"[{encoded},{json.dumps(value)}]".encode(),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=_PATTERN_TIMEOUT_SECONDS, check=True)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError from None
 
 
 def _check(schema, param: str) -> None:
@@ -30,6 +47,8 @@ def _check(schema, param: str) -> None:
             # Visit schema positions only. A property named $ref or a literal in an example is data.
             pending.extend((child, resolver.in_subresource(child)) for child in resource.subresources())
     except Exception:  # malformed schema, invalid pointer or missing local definition
+        from gateway import client_errors
+        from gateway.provider_protocols import RequestError
         code = "plan_invalid_schema_reference"
         raise RequestError(code, client_errors.CODE_REASONS[code], param=param) from None
 
@@ -50,3 +69,8 @@ def check_references(body: Mapping, surface: str) -> None:
         if isinstance(function, Mapping):
             field = "parameters" if responses else "function.parameters"
             _check(function.get("parameters"), f"tools[{index}].{field}")
+
+
+if __name__ == "__main__":
+    schema, value = json.load(sys.stdin)
+    jsonschema.validators.validator_for(schema)(schema, registry=Registry()).validate(value)
