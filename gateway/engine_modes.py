@@ -3,11 +3,13 @@
 A mode is owner data in the config section ``engine_modes``. While one runs, ``overlay`` lays it over the owner's
 per-engine availability marks as ``maintenance``, so every check that already refuses a marked engine refuses these too,
 with the mode's sentence. The marks themselves are never rewritten: an engine that is already out of use keeps its own
-mark, and going back to normal only removes the running mode.
+mark, and going back to normal only removes the running mode. A mode has an end time if the owner gave it one; with
+``switch_back`` it ends itself then, without it the time is a reminder.
 
 ``ModeKeeper`` does the other half. It waits until an engine has finished what it was doing and stops it, once per run
 of a mode. It never starts an engine and never stops one twice, so it cannot fight another program that manages the
-same engine: when a stopped engine runs again, the keeper only says so, and requests stay refused.
+same engine: when a stopped engine runs again, the keeper only says so, and requests stay refused. It also ends a mode
+whose time has come; an engine it stopped starts again with the next request that needs it.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ class Running:
     run_id: str
     started_at: int
     ends_at: int | None = None
+    switch_back: bool = False  # the mode ends itself at ``ends_at``
     kinds: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # the kinds of work each engine does
 
     def sentence_for(self, *engines: str) -> str:
@@ -48,6 +51,11 @@ class Running:
     def sentence(self) -> str:
         """The same for everything this mode keeps out of use."""
         return self.sentence_for(*self.engines)
+
+    @property
+    def due(self) -> bool:
+        """The time at which this mode ends itself has come."""
+        return self.switch_back and self.ends_at is not None and self.ends_at <= time.time()
 
     @property
     def paused_kinds(self) -> frozenset[str]:
@@ -71,7 +79,7 @@ def running_in(document: Mapping[str, Any]) -> Running | None:
     if mode is None:  # refused on save; a hand-edited store can still hold it
         return None
     return Running(active["mode"], mode["name"], mode["reason"], tuple(mode["engines"]), active["run_id"],
-                   active["started_at"], active.get("ends_at"))
+                   active["started_at"], active.get("ends_at"), active.get("switch_back") is True)
 
 
 def mode_problems(section: Mapping[str, Any], _context: Mapping[str, Any]) -> list[layers.Problem]:
@@ -160,6 +168,20 @@ QUIET_LOOKS = 2   # looks in a row without work before a stop, so the gap betwee
 BUSY_S, WATCH_S, IDLE_S = 2.0, 20.0, 30.0
 
 
+@dataclass(frozen=True)
+class _EndTime:
+    """Who the change log names when a mode ends itself."""
+
+    subject: str = "system"
+    actor_kind: str = "system"
+    audit_actor_id: str = "engine_modes"
+    actor_label: str = "End time of the mode"
+
+
+class _Moved(Exception):
+    """The owner ended, changed or replaced the mode before it could end itself."""
+
+
 def _set(row: dict[str, Any], state: str, **facts: Any) -> None:
     if row.get("state") != state:
         row["state"], row["at"] = state, int(time.time())
@@ -178,9 +200,10 @@ class ModeKeeper:
     def __init__(self, *, current: CurrentMode, path: Callable[[], Path], base_marks: Callable[[], Mapping[str, Any]],
                  engines: Callable[[], Mapping[str, Any]], work: Callable[[str], int],
                  stop: Callable[[str, Callable[[], bool]], Awaitable[Any]], observe: Callable[[str], Awaitable[str]],
-                 release: Callable[[str], Awaitable[bool]]) -> None:
+                 release: Callable[[str], Awaitable[bool]], changed: Callable[[], None] = lambda: None) -> None:
         self._current, self._path, self._base_marks, self._engines = current, path, base_marks, engines
         self._work, self._stop, self._observe, self._release = work, stop, observe, release
+        self._changed, self._untold = changed, False
         self._run_id: str | None = None
         self._rows: dict[str, dict[str, Any]] = {}
         self._quiet: dict[str, int] = {}
@@ -216,6 +239,8 @@ class ModeKeeper:
     async def look(self) -> float:
         """One pass over the engines of the running mode; answers how long to wait before the next one."""
         running = await asyncio.to_thread(self._current.read)
+        if self._untold or (running is not None and running.due):
+            running = await asyncio.to_thread(self._end, running)
         if running is None:
             self._run_id, self._rows, self._quiet, self._tries = None, {}, {}, {}
             return IDLE_S
@@ -229,7 +254,28 @@ class ModeKeeper:
         await asyncio.gather(*(self._advance(engine) for engine in followed))
         await self._save(running.run_id)
         waiting = any(row.get("state") not in SETTLED for row in self._rows.values())
-        return BUSY_S if waiting else WATCH_S
+        wait = BUSY_S if waiting else WATCH_S
+        return min(wait, max(0.0, running.ends_at - time.time())) if running.switch_back and running.ends_at else wait
+
+    def _end(self, running: Running | None) -> Running | None:
+        """End a mode whose time has come, unless the owner changed it meanwhile; answers the mode that runs now."""
+        def back(document: dict[str, Any]) -> dict[str, Any]:
+            now = running_in(document)
+            if now is None or now.run_id != running.run_id or not now.due:
+                raise _Moved
+            return {**document, "active": None}
+
+        if running is not None and running.due:
+            try:
+                config_fold.change_engine_modes(self._path(), back, _EndTime(), action="engine_mode.normal", target_id="normal")
+            except _Moved:
+                pass
+            else:
+                self._untold = True
+        if self._untold:  # asked again on the next look if it fails: the change is saved, but the gateway has not read it
+            self._changed()
+            self._untold = False
+        return self._current.read()
 
     async def _begin(self, running: Running) -> None:
         """A run this process has not followed yet: a new one, or one from before a restart, which goes on where it was."""

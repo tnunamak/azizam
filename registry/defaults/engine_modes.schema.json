@@ -24,7 +24,7 @@
       }
     },
     "active": {
-      "description": "The mode that is running, or null. ends_at (Unix seconds) is a reminder only; nothing happens at that time.",
+      "description": "The mode that is running, or null. At ends_at (Unix seconds) the mode ends itself if switch_back is true; otherwise the time is only a reminder.",
       "type": ["object", "null"],
       "x-azizam-entry": "atomic",
       "additionalProperties": false,
@@ -33,7 +33,8 @@
         "mode": {"type": "string", "minLength": 1},
         "run_id": {"type": "string", "minLength": 1, "maxLength": 64},
         "started_at": {"type": "integer", "minimum": 0},
-        "ends_at": {"type": ["integer", "null"], "minimum": 0}
+        "ends_at": {"type": ["integer", "null"], "minimum": 0},
+        "switch_back": {"type": "boolean"}
       }
     }
   }

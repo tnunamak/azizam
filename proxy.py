@@ -19791,7 +19791,7 @@ MODE_KEEPER = engine_modes.ModeKeeper(
     current=CURRENT_MODE, path=lambda: ADMIN_STORE.path, engines=_registry_engines, work=_work_on,
     base_marks=lambda: ADMIN_STORE.service_availability_overrides(),
     stop=lambda service_id, wanted: ADMIN_ENGINE_LIFECYCLE.apply(service_id, "stop", wanted=wanted), observe=ADMIN_ENGINE_LIFECYCLE.observe,
-    release=CARDS.release_service)
+    release=CARDS.release_service, changed=lambda: reload_runtime_config())
 app.include_router(engine_modes_api.create_engine_modes_router(
     auth=ADMIN_AUTH, admin_path=lambda: ADMIN_STORE.path, engines=_registry_engines, keeper=MODE_KEEPER,
     changed=lambda: reload_runtime_config()))

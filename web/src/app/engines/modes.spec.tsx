@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError, type Service } from "@/lib/api";
@@ -115,6 +115,34 @@ it("reminds the owner after the planned end, and does not end the mode", async (
   mount(answer({ running: running({ ends_at: started_at + 60 }) }));
   expect(await screen.findByText(/You planned to end this at .* It stays on until you go back to normal\./)).toBeVisible();
   expect(screen.getByRole("button", { name: "Back to normal" })).toBeEnabled();
+});
+
+it("goes back to normal by itself at the end time, unless the owner only wants a reminder", async () => {
+  const user = userEvent.setup();
+  mount(answer({ running: running() }));
+  const at = Math.floor(new Date(2026, 11, 29, 20).getTime() / 1000);
+  const start = vi.spyOn(modesApi, "start")
+    .mockResolvedValueOnce(answer({ running: running({ ends_at: at, switch_back: true }) }))
+    .mockResolvedValueOnce(answer({ running: running({ ends_at: at, switch_back: false }) }));
+  await user.click(await screen.findByRole("button", { name: "Set an end time" }));
+  let dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("radio", { name: "Go back to normal" })).toBeChecked();
+  fireEvent.change(dialog.getByLabelText("End"), { target: { value: "2026-12-29T20:00" } });
+  await user.click(dialog.getByRole("button", { name: "Save end time" }));
+  expect(start).toHaveBeenLastCalledWith("training", at, true);
+  expect(await screen.findByText(/Goes back to normal by itself at 8:00 PM\./)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Change end time" }));
+  dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("radio", { name: "Only remind me" }));
+  await user.click(dialog.getByRole("button", { name: "Save end time" }));
+  expect(start).toHaveBeenLastCalledWith("training", at, false);
+  expect(await screen.findByText(/planned until 8:00 PM/)).toBeVisible();
+});
+
+it("says that a mode whose time has come is ending", async () => {
+  mount(answer({ running: running({ ends_at: started_at + 60, switch_back: true }) }));
+  expect(await screen.findByText("The end time has come. Going back to normal.")).toBeVisible();
 });
 
 it("makes a mode from a list of engines, without typing an engine's name", async () => {
