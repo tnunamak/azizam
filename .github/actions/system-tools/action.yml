@@ -1,0 +1,15 @@
+name: Install system tools
+description: The Ubuntu packages the tests need, kept between runs so that a slow package server stops nobody.
+
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      run: echo "key=system-tools-1-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/system-tools
+        key: ${{ steps.image.outputs.key }}
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/install.sh"

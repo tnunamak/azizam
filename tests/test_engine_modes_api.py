@@ -64,7 +64,7 @@ def test_a_change_made_from_an_old_view_is_refused(rig):
     assert error(client, "POST", body=TRAINING, status=412, **{"If-Match": old}) == "settings_conflict"
 
 
-def test_the_end_time_is_only_a_reminder(rig):
+def test_the_end_time_is_a_reminder_unless_the_owner_asks_for_more(rig):
     client, *_ = rig
     send(client, "POST", body=TRAINING, status=201)
     assert error(client, "POST", "/reserved-for-training/start", {"ends_at": 5}, status=400) == "invalid_request"
@@ -73,7 +73,13 @@ def test_the_end_time_is_only_a_reminder(rig):
     assert on["ends_at"] == ends_at
     # Pressing it again changes the reminder and does not start the mode over.
     same = send(client, "POST", "/reserved-for-training/start")["running"]
-    assert (same["started_at"], same["ends_at"]) == (on["started_at"], None)
+    assert (same["started_at"], same["ends_at"], same["switch_back"]) == (on["started_at"], None, False)
+    for wrong in ({"switch_back": True}, {"ends_at": ends_at, "switch_back": 1}, {"ends_at": None, "switch_back": True}):
+        assert error(client, "POST", "/reserved-for-training/start", wrong, status=400) == "invalid_request"
+    itself = send(client, "POST", "/reserved-for-training/start", {"ends_at": ends_at, "switch_back": True})["running"]
+    assert (itself["started_at"], itself["switch_back"]) == (on["started_at"], True)
+    # A reminder again: the earlier wish is not kept without being said.
+    assert send(client, "POST", "/reserved-for-training/start", {"ends_at": ends_at})["running"]["switch_back"] is False
 
 
 def test_only_the_owner_changes_modes(rig, gateway):  # noqa: F811 - fixture
@@ -129,6 +135,19 @@ def test_the_engine_takes_no_new_work_finishes_what_it_does_and_works_again_afte
         after = submit(public, key, separate(song))
         assert after.status_code == 202, after.text
         assert wait(public, key, after.json())["status"] == "succeeded"
+
+
+def test_the_engine_works_again_at_the_end_time_without_a_press(rig):
+    client, gateway, _engine_box, app_id, key = rig  # noqa: F811 - fixture
+    song = song_in_library(app_id)
+    send(client, "POST", body=TRAINING, status=201)
+    with gateway.client() as public:  # the mode is followed while the gateway runs
+        send(client, "POST", "/reserved-for-training/start", {"ends_at": int(time.time()) + 3, "switch_back": True})
+        assert submit(public, key, separate(song)).status_code == 503
+        _until(lambda: client.get(URL).json()["running"] is None)
+        assert "message" not in _models(public, key)["stems-a"].get("azizam_availability", {})
+        after = submit(public, key, separate(song))
+        assert after.status_code == 202, after.text
 
 
 def test_an_engine_that_cannot_be_stopped_gives_its_memory_back_while_the_mode_keeps_it_off(rig):

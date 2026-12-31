@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError, type Service } from "@/lib/api";
@@ -67,7 +67,7 @@ it("turns a mode on with one press and then shows what each engine is doing", as
   mount(answer());
   const start = vi.spyOn(modesApi, "start").mockResolvedValue(answer({ running: running() }));
   await user.click(await screen.findByRole("button", { name: "Turn on Reserved for training" }));
-  expect(start).toHaveBeenCalledExactlyOnceWith("training");
+  expect(start).toHaveBeenCalledExactlyOnceWith("training", "r1");
   const panel = await screen.findByRole("region", { name: "Reserved for training is on" });
   const rows = within(within(panel).getByRole("list", { name: "Engines kept off" })).getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent("Local chatFinishing 2 requests");
@@ -115,6 +115,46 @@ it("reminds the owner after the planned end, and does not end the mode", async (
   mount(answer({ running: running({ ends_at: started_at + 60 }) }));
   expect(await screen.findByText(/You planned to end this at .* It stays on until you go back to normal\./)).toBeVisible();
   expect(screen.getByRole("button", { name: "Back to normal" })).toBeEnabled();
+});
+
+it("goes back to normal by itself at the end time, unless the owner only wants a reminder", async () => {
+  const user = userEvent.setup();
+  mount(answer({ running: running() }));
+  const at = Math.floor(new Date(2026, 11, 29, 20).getTime() / 1000);
+  const start = vi.spyOn(modesApi, "start")
+    .mockResolvedValueOnce(answer({ running: running({ ends_at: at, switch_back: true }) }))
+    .mockResolvedValueOnce(answer({ running: running({ ends_at: at, switch_back: false }) }));
+  await user.click(await screen.findByRole("button", { name: "Set an end time" }));
+  let dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("radio", { name: "Go back to normal" })).toBeChecked();
+  fireEvent.change(dialog.getByLabelText("End"), { target: { value: "2026-12-29T20:00" } });
+  await user.click(dialog.getByRole("button", { name: "Save end time" }));
+  expect(start).toHaveBeenLastCalledWith("training", "r1", at, true);
+  expect(await screen.findByText(/Goes back to normal by itself at 8:00 PM\./)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Change end time" }));
+  dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("radio", { name: "Only remind me" }));
+  await user.click(dialog.getByRole("button", { name: "Save end time" }));
+  expect(start).toHaveBeenLastCalledWith("training", "r1", at, false);
+  expect(await screen.findByText(/planned until 8:00 PM/)).toBeVisible();
+});
+
+it("does not start a mode again that ended while its end time was open", async () => {
+  const user = userEvent.setup();
+  const list = mount(answer({ running: running({ ends_at: started_at + 3600, switch_back: true }) }));
+  vi.spyOn(modesApi, "start").mockRejectedValue(new ApiError("settings_conflict", "Settings changed elsewhere", 412));
+  await user.click(await screen.findByRole("button", { name: "Change end time" }));
+  list.mockResolvedValue(answer({ revision: "r2" }));
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove end time" }));
+  expect(await screen.findByRole("button", { name: "Turn on Reserved for training" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(toast.error).toHaveBeenCalledWith("The modes changed meanwhile", { description: "Nothing was saved. Look at them again." });
+});
+
+it("says that a mode whose time has come is ending", async () => {
+  mount(answer({ running: running({ ends_at: started_at + 60, switch_back: true }) }));
+  expect(await screen.findByText("The end time has come. Going back to normal.")).toBeVisible();
 });
 
 it("makes a mode from a list of engines, without typing an engine's name", async () => {

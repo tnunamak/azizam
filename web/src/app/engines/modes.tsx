@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 
 import type { Service } from "@/lib/api";
@@ -29,11 +29,13 @@ import {
 } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   OverflowMenu,
   OverflowMenuItem,
   OverflowMenuSeparator,
 } from "@/components/ui/overflow-menu";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "@/lib/toast";
 import { humanCapabilities } from "./engine-groups";
 
@@ -62,16 +64,23 @@ export function Modes({
   const take = useTakeModes();
   const makeButton = useRef<HTMLButtonElement | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [reminder, setReminder] = useState<EngineMode | RunningMode | null>(null);
+  const [ending, setEnding] = useState<{ mode: EngineMode | RunningMode; revision: string } | null>(null);
   const [deleting, setDeleting] = useState<EngineMode | null>(null);
 
+  const changedMeanwhile = () => {
+    setEnding(null);
+    void refetch();
+    toast.error("The modes changed meanwhile", { description: "Nothing was saved. Look at them again." });
+  };
   const start = useMutation({
-    mutationFn: (mode: EngineMode) => modesApi.start(mode.id),
+    mutationFn: ({ mode, revision }: { mode: EngineMode; revision: string }) => modesApi.start(mode.id, revision),
     onSuccess: take,
-    onError: (error) =>
+    onError: (error) => {
+      if (isConflict(error)) return changedMeanwhile();
       toast.error("The mode could not be turned on", {
         description: modeError(error, "Nothing was changed. Try again."),
-      }),
+      });
+    },
   });
   const normal = useMutation({
     mutationFn: modesApi.normal,
@@ -120,7 +129,7 @@ export function Modes({
           actions={
             owner ? (
               <>
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => setReminder(running)}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setEnding({ mode: running, revision: data.revision })}>
                   {running.ends_at === null ? "Set an end time" : "Change end time"}
                 </Button>
                 <Button size="sm" disabled={busy} onClick={() => normal.mutate()}>
@@ -175,14 +184,14 @@ export function Modes({
                             variant="outline"
                             disabled={busy}
                             aria-label={`Turn on ${mode.name}`}
-                            onClick={() => start.mutate(mode)}
+                            onClick={() => start.mutate({ mode, revision: data.revision })}
                           >
                             Turn on
                           </Button>
                         )}
                         <OverflowMenu label={`Actions for ${mode.name}`}>
                           {on ? null : (
-                            <OverflowMenuItem onSelect={() => setReminder(mode)}>
+                            <OverflowMenuItem onSelect={() => setEnding({ mode, revision: data.revision })}>
                               Turn on with an end time
                             </OverflowMenuItem>
                           )}
@@ -227,7 +236,7 @@ export function Modes({
           onClose={() => setDraft(null)}
         />
       ) : null}
-      {reminder ? <ReminderDialog mode={reminder} onClose={() => setReminder(null)} /> : null}
+      {ending ? <EndTimeDialog {...ending} onChanged={changedMeanwhile} onClose={() => setEnding(null)} /> : null}
     </div>
   );
 }
@@ -377,20 +386,34 @@ function fieldTime(at: Date): string {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
-/** The end time is a reminder: nothing turns the mode off by itself. */
-function ReminderDialog({ mode, onClose }: { mode: EngineMode | RunningMode; onClose: () => void }) {
+/** When the mode is to end, and whether it then goes back to normal by itself. */
+function EndTimeDialog({
+  mode,
+  revision,
+  onChanged,
+  onClose,
+}: {
+  mode: EngineMode | RunningMode;
+  /** The state the person looked at when they opened this. */
+  revision: string;
+  onChanged: () => void;
+  onClose: () => void;
+}) {
   const take = useTakeModes();
   const on = "started_at" in mode;
   const saved = on && mode.ends_at !== null ? new Date(mode.ends_at * 1000) : null;
   const [value, setValue] = useState(() => (saved ? fieldTime(saved) : ""));
+  const [switchBack, setSwitchBack] = useState(() => !saved || (on && mode.switch_back === true));
   const [problem, setProblem] = useState<string | null>(null);
+  const id = useId();
   const save = useMutation({
-    mutationFn: (endsAt: number | null) => modesApi.start(mode.id, endsAt),
+    mutationFn: (endsAt: number | null) => modesApi.start(mode.id, revision, endsAt, endsAt !== null && switchBack),
     onSuccess: (next) => {
       take(next);
       onClose();
     },
-    onError: (error) => setProblem(modeError(error, "The end time could not be saved. Try again.")),
+    onError: (error) =>
+      isConflict(error) ? onChanged() : setProblem(modeError(error, "The end time could not be saved. Try again.")),
   });
 
   return (
@@ -399,7 +422,7 @@ function ReminderDialog({ mode, onClose }: { mode: EngineMode | RunningMode; onC
         <DialogHeader className="text-left">
           <DialogTitle>{on ? "End time" : `Turn on ${mode.name}`}</DialogTitle>
           <DialogDescription>
-            Only a reminder on this page. The mode stays on until you go back to normal.
+            Until then the engines of this mode stay out of use. You can go back to normal earlier at any time.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -415,7 +438,7 @@ function ReminderDialog({ mode, onClose }: { mode: EngineMode | RunningMode; onC
             save.mutate(Math.floor(at / 1000));
           }}
         >
-          <Field label="Planned end" error={problem ?? undefined}>
+          <Field label="End" error={problem ?? undefined}>
             <Input
               type="datetime-local"
               value={value}
@@ -426,6 +449,34 @@ function ReminderDialog({ mode, onClose }: { mode: EngineMode | RunningMode; onC
               }}
             />
           </Field>
+          <fieldset className="space-y-2">
+            <legend id={`${id}-then`} className="text-body mb-2 font-medium">When the time comes</legend>
+            <RadioGroup
+              aria-labelledby={`${id}-then`}
+              value={switchBack ? "back" : "remind"}
+              onValueChange={(next) => setSwitchBack(next === "back")}
+              disabled={save.isPending}
+            >
+              <div className="flex items-start gap-3">
+                <RadioGroupItem id={`${id}-back`} value="back" aria-describedby={`${id}-back-help`} className="mt-1" />
+                <div className="min-w-0 flex-1">
+                  <Label htmlFor={`${id}-back`} className="text-body font-medium">Go back to normal</Label>
+                  <p id={`${id}-back-help`} className="text-meta text-muted-foreground">
+                    The engines may then use the graphics card again. Choose a time when your other work is surely done.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <RadioGroupItem id={`${id}-remind`} value="remind" aria-describedby={`${id}-remind-help`} className="mt-1" />
+                <div className="min-w-0 flex-1">
+                  <Label htmlFor={`${id}-remind`} className="text-body font-medium">Only remind me</Label>
+                  <p id={`${id}-remind-help`} className="text-meta text-muted-foreground">
+                    The mode stays on until you go back to normal.
+                  </p>
+                </div>
+              </div>
+            </RadioGroup>
+          </fieldset>
           <DialogFooter>
             {saved ? (
               <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => save.mutate(null)}>

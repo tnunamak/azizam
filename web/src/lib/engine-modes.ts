@@ -40,6 +40,8 @@ export interface RunningMode {
   sentence: string;
   started_at: number;
   ends_at: number | null;
+  /** At `ends_at` the mode ends itself; without it that time is a reminder. */
+  switch_back?: boolean;
   engines: ModeEngine[];
 }
 
@@ -65,11 +67,12 @@ export const modesApi = {
       headers: { "If-Match": `"${revision}"` },
     }),
   remove: (id: string) => adminFetch<EngineModes>(one(id), { method: "DELETE" }),
-  /** Starting the mode that already runs only sets its reminder. */
-  start: (id: string, endsAt: number | null = null) =>
+  /** Starting the mode that already runs only sets its end time. `revision` as for a change. */
+  start: (id: string, revision: string, endsAt: number | null = null, switchBack = false) =>
     adminFetch<EngineModes>(`${one(id)}/start`, {
       method: "POST",
-      body: { ends_at: endsAt },
+      body: { ends_at: endsAt, ...(switchBack ? { switch_back: true } : {}) },
+      headers: { "If-Match": `"${revision}"` },
     }),
   normal: () =>
     adminFetch<EngineModes>(`${PATH}/normal`, { method: "POST", body: {} }),
@@ -77,13 +80,18 @@ export const modesApi = {
 
 const MOVING = new Set(["finishing", "stopping", "releasing_memory"]);
 
-/** The modes, read again every two seconds while an engine is still finishing. */
+/** The mode ends itself within a minute, or is just doing so. */
+const endsSoon = (running: RunningMode | null | undefined) =>
+  running?.switch_back === true && running.ends_at !== null && running.ends_at * 1000 - Date.now() < 60_000;
+
+/** The modes, read again every two seconds while an engine is still finishing or the mode is about to end itself. */
 export function useEngineModes(enabled = true) {
   return useQuery({
     queryKey: modesKey,
     queryFn: modesApi.list,
     enabled,
     refetchInterval: (query) =>
+      endsSoon(query.state.data?.running) ||
       query.state.data?.running?.engines.some((engine) => MOVING.has(engine.state))
         ? 2_000
         : 30_000,

@@ -51,10 +51,10 @@ jobs:
             ~/.tmp/azizam-hermetic-python
           key: small-change-${{ hashFiles('tests/requirements-hermetic.lock') }}
       - name: Install sandbox tools
-        timeout-minutes: 4   # 29 Dec: one machine hung here for 11 minutes and held a release; the step takes seconds
+        timeout-minutes: 12   # seconds as a rule; a slow package server costs minutes, not the run
+        uses: ./.github/actions/system-tools
+      - name: Allow the sandbox
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends bubblewrap iproute2 ffmpeg strace
           if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
@@ -161,11 +161,12 @@ jobs:
           node-version: "26.14.0"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Install system tools
+        timeout-minutes: 12
+        uses: ./.github/actions/system-tools
       - name: Build
         run: |
           mkdir -p ~/.tmp
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends ffmpeg
           uv venv -q --python 3.12 venv
           uv pip sync -q --python venv/bin/python --require-hashes tests/requirements-hermetic.lock
           cd web

@@ -28,7 +28,10 @@ def store(tmp_path):
 
 
 def save(path, *, active=None, modes=None):
-    config_fold.change_engine_modes(path, lambda _document: {"modes": modes or {"training": MODE}, "active": active}, OWNER,
+    active = dict(active) if active else None
+    switch_back = active["run_id"] if active and active.pop("switch_back", False) else None
+    config_fold.change_engine_modes(path, lambda _document: {"modes": modes or {"training": MODE}, "active": active,
+                                                             "switch_back": switch_back}, OWNER,
                                     action="engine_mode.start", target_id="training")
 
 
@@ -147,10 +150,18 @@ class Engines:
         self.after_stop = lambda: None
         self.before_stop = lambda: None
         self.current = CurrentMode(lambda: store)
+        self.told = 0
+        self.tell_fails = False
 
     def keeper(self) -> ModeKeeper:
         return ModeKeeper(current=self.current, path=lambda: self.store, base_marks=lambda: self.marks,
-                          engines=lambda: self.names, work=self.work.__getitem__, stop=self.stop, observe=self.observe, release=self.release)
+                          engines=lambda: self.names, work=self.work.__getitem__, stop=self.stop, observe=self.observe, release=self.release,
+                          changed=self.changed)
+
+    def changed(self):
+        if self.tell_fails:
+            raise RuntimeError("the settings could not be read")
+        self.told += 1
 
     async def stop(self, engine, wanted):
         self.before_stop()
@@ -346,6 +357,98 @@ def test_a_stop_that_waited_is_dropped_when_the_owner_went_back_to_normal(engine
     engines.before_stop = lambda: save(store, active=now)
     look(keeper, 2)
     assert engines.stops == []
+
+
+# -- a mode that ends itself ----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = SimpleNamespace(at=time.time())
+    monkeypatch.setattr(engine_modes, "time", SimpleNamespace(time=lambda: now.at))
+    return now
+
+
+def test_a_mode_ends_itself_at_its_time_and_not_before(engines, store, clock):
+    ends_at = int(clock.at) + 100
+    save(store, active=active(ends_at=ends_at, switch_back=True))
+    keeper = engines.keeper()
+    clock.at = ends_at - 5
+    look(keeper, 3)
+    assert engines.current.read() is not None and engines.stops == ["one", "two"]
+    assert asyncio.run(keeper.look()) == 5  # the next look is at the end time, not a whole pause later
+    clock.at = ends_at
+    look(keeper)
+    assert engines.current.read() is None and engines.told == 1
+    look(keeper, 2)
+    assert engines.told == 1 and engines.stops == ["one", "two"]
+    assert [entry["actor_kind"] for entry in admin_store.list_audit(path=store, action_prefix="engine_mode.normal")] == ["system"]
+
+
+def test_a_reminder_ends_nothing(engines, store, clock):
+    save(store, active=active(ends_at=int(clock.at) + 1))
+    clock.at += 3600
+    look(engines.keeper(), 3)
+    assert engines.current.read().ends_at is not None and engines.told == 0
+
+
+def test_a_mode_whose_time_came_while_the_gateway_was_off_ends_before_it_stops_anything(engines, store, clock):
+    save(store, active=active(ends_at=int(clock.at) + 1, switch_back=True))
+    clock.at += 3600
+    look(engines.keeper(), 3)
+    assert engines.current.read() is None and engines.stops == []
+
+
+@pytest.mark.parametrize("now_stored", [
+    {"ends_at": 3600, "switch_back": True},  # a later time
+    {"ends_at": 0},  # only a reminder now
+    {"ends_at": 0, "switch_back": True, "run_id": "run-2"}])  # another start
+def test_what_the_owner_changed_at_the_last_moment_stays(engines, store, clock, monkeypatch, now_stored):
+    ends_at = int(clock.at)
+    save(store, active=active(ends_at=ends_at, switch_back=True))
+    change, moved = config_fold.change_engine_modes, []
+
+    def owner_first(*args, **kwargs):
+        if not moved:
+            moved.append(True)
+            save(store, active=active(**{**now_stored, "ends_at": ends_at + now_stored["ends_at"]}))
+        return change(*args, **kwargs)
+    keeper = engines.keeper()
+    monkeypatch.setattr(config_fold, "change_engine_modes", owner_first)
+    keeper._end(engines.current.read())
+    assert engines.current.read().run_id == now_stored.get("run_id", "run-1") and engines.told == 0
+
+
+def test_no_engine_is_stopped_once_the_time_has_come(engines, store, clock):
+    ends_at = int(clock.at) + 10
+    save(store, active=active(ends_at=ends_at, switch_back=True))
+
+    def time_passes():
+        clock.at = ends_at
+    engines.before_stop = time_passes
+    look(engines.keeper(), 3)
+    assert engines.stops == []
+
+
+def test_a_release_that_does_not_know_the_switch_back_keeps_the_mode_as_a_reminder(store):
+    save(store, active=active(ends_at=int(time.time()) + 100, switch_back=True))
+    document = config_fold.engine_modes(store).effective
+    assert set(document["active"]) == {"mode", "run_id", "started_at", "ends_at"} and document["switch_back"] == "run-1"
+
+
+@pytest.mark.parametrize("broken", ["save", "tell"])
+def test_an_end_that_fails_once_is_tried_again(engines, store, clock, monkeypatch, broken):
+    save(store, active=active(ends_at=int(clock.at), switch_back=True))
+    keeper = engines.keeper()
+    with monkeypatch.context() as patch:
+        if broken == "save":
+            patch.setattr(config_fold, "change_engine_modes", lambda *_a, **_k: 1 / 0)
+        engines.tell_fails = broken == "tell"
+        with pytest.raises((ZeroDivisionError, RuntimeError)):
+            look(keeper)
+    engines.tell_fails = False
+    look(keeper)
+    assert engines.current.read() is None and engines.told == 1
 
 
 def test_nothing_is_stopped_while_the_mode_cannot_be_read(engines, monkeypatch):

@@ -30,11 +30,12 @@ jobs:
           node-version: "26.14.0"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Install system tools
+        timeout-minutes: 12
+        uses: ./.github/actions/system-tools
       - name: Install
         run: |
           set -eu
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends ffmpeg
           uv python install 3.12.13 --managed-python --no-progress
           uv venv --python 3.12.13 venv
           uv pip sync --strict --require-hashes --python venv/bin/python tests/requirements-hermetic.lock

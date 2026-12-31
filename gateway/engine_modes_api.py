@@ -19,7 +19,7 @@ from gateway import admin_store, config_fold, egress, engine_modes
 from gateway.admin_api import AdminAuth, _require_admin
 
 NAME_MAX, REASON_MAX = 60, 200
-_LONGEST_REMINDER_S = 366 * 24 * 3600
+_LONGEST_S = 366 * 24 * 3600
 
 
 class ModeRefused(Exception):
@@ -63,18 +63,23 @@ def _new_id(name: str, modes: Mapping[str, Any]) -> str:
     return mode_id
 
 
-def _reminder(body: Any) -> int | None:
+def _end_time(body: Any) -> tuple[int | None, bool]:
+    """When the mode is to end, and whether it then ends itself."""
     if body is None or body == {}:
-        return None
-    if not isinstance(body, Mapping) or set(body) - {"ends_at"}:
-        raise ModeRefused(400, "invalid_request", "Send ends_at or nothing.")
-    ends_at = body.get("ends_at")
+        return None, False
+    if not isinstance(body, Mapping) or set(body) - {"ends_at", "switch_back"}:
+        raise ModeRefused(400, "invalid_request", "Send ends_at, with or without switch_back, or nothing.")
+    ends_at, switch_back = body.get("ends_at"), body.get("switch_back", False)
+    if not isinstance(switch_back, bool):
+        raise ModeRefused(400, "invalid_request", "switch_back must be true or false.")
     if ends_at is None:
-        return None
+        if switch_back:
+            raise ModeRefused(400, "invalid_request", "switch_back needs a time in ends_at.")
+        return None, False
     now = time.time()
-    if isinstance(ends_at, bool) or not isinstance(ends_at, int) or not now < ends_at < now + _LONGEST_REMINDER_S:
+    if isinstance(ends_at, bool) or not isinstance(ends_at, int) or not now < ends_at < now + _LONGEST_S:
         raise ModeRefused(400, "invalid_request", "ends_at must be a time in the next year, in Unix seconds.")
-    return ends_at
+    return ends_at, switch_back
 
 
 def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path], engines: Callable[[], Mapping[str, Any]],
@@ -90,7 +95,8 @@ def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path
                       sorted(state.effective["modes"].items(), key=lambda item: item[1]["name"].casefold())],
             "running": None if running is None else {
                 "id": running.mode_id, "name": running.name, "sentence": running.sentence,
-                "started_at": running.started_at, "ends_at": running.ends_at, "engines": keeper.engines_view(running)},
+                "started_at": running.started_at, "ends_at": running.ends_at,
+                "switch_back": running.switch_back, "engines": keeper.engines_view(running)},
             "revision": state.revision,
         }
 
@@ -175,7 +181,7 @@ def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path
     @router.post("/{mode_id}/start")
     async def start_engine_mode(mode_id: str, request: Request) -> JSONResponse:
         def plan(body: Any):
-            ends_at = _reminder(body)
+            ends_at, switch_back = _end_time(body)
 
             def apply(document: dict[str, Any]) -> dict[str, Any]:
                 known(document, mode_id)
@@ -183,6 +189,7 @@ def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path
                 if active is None or active["mode"] != mode_id:
                     active = {"mode": mode_id, "run_id": secrets.token_hex(6), "started_at": int(time.time())}
                 document["active"] = {**active, "ends_at": ends_at}
+                document["switch_back"] = active["run_id"] if switch_back else None
                 return document
             return apply, "engine_mode.start", mode_id
         return await change(request, plan)
@@ -194,7 +201,7 @@ def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path
                 raise ModeRefused(400, "invalid_request", "Send nothing in the body.")
 
             def apply(document: dict[str, Any]) -> dict[str, Any]:
-                return {**document, "active": None}
+                return {**document, "active": None, "switch_back": None}
             return apply, "engine_mode.normal", "normal"
         return await change(request, plan)
 

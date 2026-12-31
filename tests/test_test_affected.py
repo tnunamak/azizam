@@ -293,3 +293,34 @@ def test_dispatch_with_another_checkout_is_not_used(command, map_history, fake_g
 def test_no_map_leaves_the_existing_fallback(command, map_history, fake_gh):
     assert command.fetched_map() is None
     assert fake_gh[1] == []
+
+
+def test_a_dropped_question_to_github_does_not_end_the_wait(command, monkeypatch):
+    clock = [0.0]
+    answers = iter([SystemExit("gh run view: no network"), '{"status": "queued", "jobs": []}',
+                    SystemExit("gh run view: HTTP 404"), '{"status": "completed", "jobs": [{"name": "one"}]}'])
+
+    def gh(*_args):
+        answer = next(answers)
+        if isinstance(answer, SystemExit):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(command, "gh", gh)
+    monkeypatch.setattr(command.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(command.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    assert command.wait_for("1")["jobs"] == [{"name": "one"}]
+
+
+def test_github_that_never_answers_ends_the_wait(command, monkeypatch):
+    clock = [0.0]
+
+    def gh(*_args):
+        raise SystemExit("gh run view: no network")
+
+    monkeypatch.setattr(command, "gh", gh)
+    monkeypatch.setattr(command.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(command.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with pytest.raises(SystemExit, match="no network"):
+        command.wait_for("1")
+    assert 600 < clock[0] < 700

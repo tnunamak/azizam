@@ -79,7 +79,9 @@ export function RunningModePanel({
           <p className="text-meta text-muted-foreground">
             Since {clockWords(running.started_at)}
             {running.ends_at !== null && !overdue
-              ? `, planned until ${clockWords(running.ends_at)}`
+              ? running.switch_back
+                ? `. Goes back to normal by itself at ${clockWords(running.ends_at)}.`
+                : `, planned until ${clockWords(running.ends_at)}`
               : null}
           </p>
         </div>
@@ -87,7 +89,9 @@ export function RunningModePanel({
       </div>
       {overdue && running.ends_at !== null ? (
         <p className="text-warning text-meta mt-3 font-medium">
-          You planned to end this at {clockWords(running.ends_at)}. It stays on until you go back to normal.
+          {running.switch_back
+            ? "The end time has come. Going back to normal."
+            : `You planned to end this at ${clockWords(running.ends_at)}. It stays on until you go back to normal.`}
         </p>
       ) : null}
       <ul aria-label="Engines kept off" className="mt-3 divide-y border-t">
