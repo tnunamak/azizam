@@ -34,9 +34,10 @@ from tests.support.c2d_snapshots import (  # noqa: E402
 CAPABILITY_IDS_GOLDEN = c2d_parity.load_golden("capability_ids")
 
 
-@pytest.mark.parametrize("word", CAPABILITY_IDS_GOLDEN["words"])
-def test_capability_of_word_matches_golden(word):
-    assert capability_ids.capability_of_word(word) == CAPABILITY_IDS_GOLDEN["capability_of_word"][word]
+def test_capability_of_every_word_matches_golden():
+    # One test for a whole table: a wrong row shows in the difference of the two.
+    assert {word: capability_ids.capability_of_word(word) for word in CAPABILITY_IDS_GOLDEN["words"]} \
+        == CAPABILITY_IDS_GOLDEN["capability_of_word"]
 
 
 @pytest.mark.parametrize("section", sorted(k for k in CAPABILITY_IDS_GOLDEN if k not in {"words", "capability_of_word"}))
@@ -57,18 +58,14 @@ def _actual_models() -> dict[str, Any]:
     return _ACTUAL_MODELS
 
 
-@pytest.mark.parametrize("operation", MODELS_GOLDEN["operations"])
-def test_capabilities_for_operation_matches_golden(operation):
+@pytest.mark.parametrize("keys,tables", [
+    ("operations", ("capabilities_for_operation", "intent_prefixes_for_operation")),
+    ("intents", ("examples_by_intent", "path_by_intent"))])
+def test_every_operation_and_intent_matches_golden(keys, tables):
     actual = _actual_models()
-    assert actual["capabilities_for_operation"][operation] == MODELS_GOLDEN["capabilities_for_operation"][operation]
-    assert actual["intent_prefixes_for_operation"][operation] == MODELS_GOLDEN["intent_prefixes_for_operation"][operation]
-
-
-@pytest.mark.parametrize("intent", MODELS_GOLDEN["intents"])
-def test_examples_and_path_match_golden(intent):
-    actual = _actual_models()
-    assert actual["examples_by_intent"][intent] == MODELS_GOLDEN["examples_by_intent"][intent]
-    assert actual["path_by_intent"][intent] == MODELS_GOLDEN["path_by_intent"][intent]
+    for table in tables:
+        rows = {key: actual[table][key] for key in MODELS_GOLDEN[keys]}
+        assert rows == {key: MODELS_GOLDEN[table][key] for key in MODELS_GOLDEN[keys]}, table
 
 
 def test_models_catalog_fixture_and_counts_match_golden():
