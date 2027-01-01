@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { GGUF, HOST_PATH } from "./host-path";
 
 describe("HOST_PATH", () => {
-  it.each([
+  const PATHS = [
     GGUF,
     "/home/alice/models/a.gguf",
     "/home/alice2/models/a.gguf",
@@ -20,11 +20,12 @@ describe("HOST_PATH", () => {
     "/Users/alice",
     "/mnt/model.gguf",
     "/media/clip.mp4",
-  ])("finds a host path in %s", (text) => {
-    expect(text).toMatch(HOST_PATH);
+  ];
+  it("finds a host path", () => {
+    expect(PATHS.filter((text) => text.search(HOST_PATH) < 0)).toEqual([]);
   });
 
-  it.each([
+  const OTHER = [
     "Qwen3.8 27B",
     "/me/media/abc123/",
     "https://example.com/media/clip/",
@@ -34,7 +35,8 @@ describe("HOST_PATH", () => {
     "https://example.com/mnt/data/a.gguf",
     "/v1/images/generations",
     "home/alice",
-  ])("leaves %s alone", (text) => {
-    expect(text).not.toMatch(HOST_PATH);
+  ];
+  it("leaves other text alone", () => {
+    expect(OTHER.filter((text) => text.search(HOST_PATH) >= 0)).toEqual([]);
   });
 });

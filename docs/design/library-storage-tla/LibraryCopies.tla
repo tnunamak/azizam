@@ -58,9 +58,9 @@ PlanUpload ==
             /\ UNCHANGED nextKey
   /\ UNCHANGED <<live, current, local, remote, puts, dels, fetching, makes>>
 
-(* the server refuses bytes that do not have the promised SHA-256 *)
+(* the server refuses bytes that do not have the promised SHA-256; a stored copy is sent again when it is not whole *)
 Send ==
-  /\ \E r \in rows : /\ r.state = "sending" /\ r.version = local
+  /\ \E r \in rows : /\ r.state \in {"sending", "stored"} /\ r.version = local
                      /\ puts' = puts \cup {<<r.key, r.version>>}
   /\ UNCHANGED <<live, current, local, rows, remote, dels, fetching, nextKey, makes>>
 

@@ -14,6 +14,7 @@ import os
 import shutil
 import stat as stat_module
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +22,7 @@ from typing import BinaryIO
 
 from gateway import directory_index, private_io
 from gateway.library_copies import Copy, LibraryCopies
-from gateway.library_store import LibraryStore, StoreError
+from gateway.library_store import LibraryStore, Nowhere, StoreError
 from gateway.prompt_metadata_migration import CACHE_MUTATION_LOCK
 from gateway.public_failure import PublicFailure
 
@@ -43,17 +44,23 @@ class Kept:
 
 @dataclass(frozen=True)
 class Connected:
-    """The storage in use. ``library_id`` is what its ``library.json`` says; copies under another id are not in it."""
+    """The storage in use. ``library_id`` is what its ``library.json`` says; copies under another id are not in it.
+    ``keep_here`` is how many bytes of the Library may stay in the folder as well; None: all of it."""
 
     store: LibraryStore
     library_id: str
     checks_bytes: bool
+    keep_here: int | None = None
 
 
 class LibraryFiles:
     def __init__(self, folder: Callable[[], Path], copies: Callable[[], LibraryCopies]) -> None:
         self._folder, self._copies = folder, copies
         self._fetching = [threading.Lock() for _ in range(64)]      # one fetch per file, however many ask
+        self._using = threading.Lock()
+        self._used: dict[str, float] = {}       # when a reader last asked for a file, by name
+        self._brought: set[str] = set()         # files that the copier fetched for itself: nobody asked for those yet
+        self.staying = threading.Lock()     # held while a change of the connection counts on the files that are here
         self.connected: Connected | None = None
 
     @property
@@ -81,6 +88,59 @@ class LibraryFiles:
                 if copy is None or now is None or path.exists() or self._fetch(now, copy, path):
                     return
         raise FileAway("library_storage_unreachable", 503, retry_after=5)
+
+    def ready(self, name: str) -> bool:
+        """Whether the file can be opened: it is here, or the storage has exactly its bytes. False when no copy is known."""
+        copy, now = self.stored(name), self.connected
+        if copy is None or now is None or (self.folder / name).exists():
+            return (self.folder / name).exists()
+        try:
+            whole = holds(now.store, copy, checks_bytes=now.checks_bytes)
+            if not whole and now.store.stat(copy.key) is None:
+                raise StoreError("not_there")
+        except StoreError as exc:
+            raise self._failure(now, exc) from exc
+        if not whole:
+            raise FileAway("library_file_damaged", 502)
+        return True
+
+    def asked_for(self, name: str) -> bool:
+        """Whether the file is here. Whoever asks is about to open it, so it stays for a while."""
+        with self._using:
+            self._used[name] = time.time()
+            self._brought.discard(name)
+            return (self.folder / name).exists()
+
+    def bring_unused(self, name: str) -> None:
+        """Bring a file for the copier. That is no use of it, so it is the first to go again, also after the cleaner wrote it
+        anew."""
+        with self._using:
+            self._brought.add(name)
+        self.bring(name)
+
+    def last_used(self, name: str, info: os.stat_result) -> float:
+        """When a reader last asked for the file, or else since when its present bytes are in the folder."""
+        since = 0 if name in self._brought else info.st_ctime
+        return max(since, self._used.get(name, 0))
+
+    def free(self, now: Connected, copy: Copy, info: os.stat_result, *, unused_since: float) -> bool:
+        """Remove a file from the folder and leave it on the storage. The caller just read the whole stored copy back.
+        Nothing happens when anything changed since ``info`` was taken: the file, its copy, the storage, or its last use."""
+        path = self.folder / copy.name
+        with self.staying, CACHE_MUTATION_LOCK, self._using:
+            try:
+                here = path.stat()
+            except FileNotFoundError:
+                return False
+            stored = self.copies.stored(now.library_id, copy.name)
+            if (self.connected is not now or stored is None or stored.key != copy.key
+                    or (here.st_ino, here.st_size, here.st_ctime_ns) != (info.st_ino, info.st_size, info.st_ctime_ns)
+                    or self.last_used(copy.name, here) >= unused_since):
+                return False
+            path.unlink()
+            self._used.pop(copy.name, None)
+            self._brought.discard(copy.name)
+            return True
 
     def _fetch(self, now: Connected, copy: Copy, path: Path) -> bool:
         if shutil.disk_usage(self.folder).free < copy.size + FREE_BYTES_KEPT:
@@ -137,6 +197,17 @@ def library_id(store: LibraryStore) -> str | None:
     return found
 
 
+def holds(store: LibraryStore, copy: Copy, *, checks_bytes: bool) -> bool:
+    """Whether the storage holds exactly these bytes: by its own checksum when it can be trusted to check one, else by
+    reading them back."""
+    found = store.stat(copy.key)
+    if found is None or found.size != copy.size:
+        return False
+    if checks_bytes and found.sha256 is not None:
+        return found.sha256 == copy.sha256
+    return store.fetch(copy.key, Nowhere(), size=copy.size) == copy.sha256
+
+
 # The Library of this gateway. None until it starts, and in a test that has no Library.
 _files: LibraryFiles | None = None
 
@@ -171,7 +242,8 @@ def kept(path: Path | None) -> bool:
 def here(path: Path) -> Path:
     """The same path, with the file in the folder. It is fetched first when it is only on the storage, which can take
     seconds: never call this on the event loop. A file that is kept nowhere is left for the caller's own open to refuse."""
-    if not path.exists() and (files := _of(path)) is not None:
+    files = _files
+    if files is not None and path.parent == files.folder and not files.asked_for(path.name) and files.connected is not None:
         files.bring(path.name)
     return path
 

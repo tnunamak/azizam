@@ -17,6 +17,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -56,6 +57,32 @@ def target_reads_tombstones(rev: str | None, repo: Path = REPO) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0
+
+
+def target_opens_stored_files(rev: str | None, repo: Path = REPO) -> bool:
+    """True when ``rev`` can open a Library file that is only on the owner's storage (docs/design/LIBRARY_STORAGE.md, 4.3).
+    An older build takes such a file for a missing one, and offers to remove it. Anything git cannot answer is False."""
+    if not rev or rev.startswith("-"):
+        return False
+    try:
+        return subprocess.run(["git", "--no-replace-objects", "-C", str(repo), "cat-file", "-e", f"{rev}:gateway/library_files.py"],
+                              capture_output=True, timeout=10, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def files_only_on_storage(store: Path, folder: Path) -> int:
+    """How many Library files have a proven copy on the owner's storage and are not in ``folder``."""
+    database = store.with_name("library_copies.db")
+    if not database.exists():
+        return 0
+    with tempfile.TemporaryDirectory(prefix="rollback-readiness-") as directory:
+        for suffix in ("", "-wal"):     # a private copy: reading a live one can write next to it
+            if (part := Path(f"{database}{suffix}")).exists():
+                shutil.copyfile(part, Path(directory) / f"copies.db{suffix}")
+        with closing(sqlite3.connect(Path(directory) / "copies.db")) as copies:
+            return sum(not (folder / name).exists() for (name,) in copies.execute(
+                "SELECT DISTINCT name FROM library_copies WHERE state='stored'"))
 
 
 class StoreRefused(Exception):
@@ -240,9 +267,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="emit one JSON result object")
     parser.add_argument("--target-commit", help="the build the rollback switches to; a target that hides deleted jobs "
                         "is not held by deleted rows the reaper has not removed yet")
+    parser.add_argument("--media-folder", type=Path, default=REPO / "cache" / "images",
+                        help="where this installation keeps Library files; a target that cannot open files from the owner's "
+                        "storage is refused while some are only there")
     args = parser.parse_args(argv)
     reads = target_reads_tombstones(args.target_commit)
     code, result = inspect_store(args.store, reads_tombstones=reads, timeout_seconds=args.timeout_seconds)
+    if code == 0 and not target_opens_stored_files(args.target_commit):
+        try:
+            away = files_only_on_storage(Path(args.store).resolve(), args.media_folder)
+        except (OSError, sqlite3.Error):
+            code, result = refused("store_unreadable")
+        else:
+            if away:
+                code, result = 2, {**result, "ready": False, "reason": "files_only_on_storage", "files_only_on_storage": away}
     if args.target_commit is not None:
         result = {**result, "target_reads_tombstones": reads}
     if args.json:

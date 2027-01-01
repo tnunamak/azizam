@@ -59,15 +59,17 @@ def test_classify_exact_export_shapes(path, expected):
     assert ui_routes.classify(path) == expected
 
 
-@pytest.mark.parametrize("path", [
+NO_PAGE = [
     "", "/home/", "/gallery/", "/services/", "/ui/", "/ui/home/", "/llms.txt", "/v1/models", "/library/x",
     "/library/index.html", "/library//", "//library/", "/_next/static/", "/_next/other/x.js", "/index.html",
     "/_next/static/../../people/index.txt", "/library/../people/", "/_next/static/./x.js", "/_next/static//x.js",
     "/_next/static/a\\b.js", "/404.html", "/404/",
     "/favicon.ico/", "/library/favicon.ico", "/_next/favicon.ico", "/icon.png", "/apple-touch-icon.png",
-])
-def test_classify_rejects_everything_else(path):
-    assert ui_routes.classify(path) is None
+]
+
+
+def test_classify_rejects_everything_else():
+    assert [path for path in NO_PAGE if ui_routes.classify(path) is not None] == []
 
 
 def test_root_files_are_bare_names_that_no_page_or_route_owns():

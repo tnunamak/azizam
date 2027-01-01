@@ -61,7 +61,7 @@ class Rig:
         self.sync = LibrarySync(self.files, lambda: root / "clean.db", clock=self.clock)
         self.store = S3Store(Place(storage.endpoint, storage.bucket, "library"), storage.access_key, storage.secret_key,
                              connect_s=1, read_s=2, attempts=1)
-        self.now = Connected(self.store, "library-1", True)
+        self.now = Connected(self.store, "library-1", True, keep_here=10 ** 12)
 
     def connect(self) -> None:
         self.store.write_text(LIBRARY_FILE, json.dumps({"library_id": "library-1"}))

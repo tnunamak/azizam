@@ -61,7 +61,7 @@ const PHRASES: Record<string, string> = {
   "operator.host_commands.update": "Changed the commands engines may run",
   "operator.engine_folders.update": "Changed the folders engines may use",
   "operator.adapter_uploads.update": "Changed style file uploads",
-  "operator.library_storage.update": "Changed where copies of Library files are kept",
+  "operator.library_storage.update": "Changed where Library files are kept",
   "operator.service_registry.import": "Imported engine configuration",
   "operator.service.secret_entries": "Changed an engine’s keys",
   "operator.service.address_confirmed": "Confirmed an engine’s address",
