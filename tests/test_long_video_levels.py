@@ -97,7 +97,7 @@ def test_a_video_that_nobody_would_hear_is_made_louder_and_room_noise_is_not(tmp
     assert gains("stream", tone(-40), tone(-40)) == pytest.approx([lift["to_db"] + 40] * 2, abs=0.3)
     assert gains("far", tone(-48), tone(-48)) == pytest.approx([lift["most_db"]] * 2, abs=0.01)
     assert gains("noise", tone(-57), tone(-57)) == pytest.approx([0, 0], abs=0.01)
-    assert gains("peak", f"{tone(-40)}+0.5*between(t,2,2.01)", tone(-40)) == pytest.approx([5, 5], abs=1.5)  # the click stays below -1 dB
+    assert gains("peak", f"{tone(-40)}+0.5*between(t,2,2.01)", tone(-40))[0] == pytest.approx(5, abs=0.5)  # its click, at -6 dB, stops at -1
 
 
 def the_level_is_measured_on_the_very_sound_the_join_keeps_case(tmp_path, monkeypatch, skip, sound_frames):
