@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { CompactTouchTargets } from "@/components/ui/compact-touch-targets";
 import { groupEngines, humanCapabilities } from "./engine-groups";
+import { HostCommandsNotice, startsOnDemand, useHostCommandsOff } from "./parts/host-command-notice";
 import { AddEngineDialog } from "./add-engine/add-engine-dialog";
 import { LeftOutRecords } from "./left-out-records";
 import { Modes } from "./modes";
@@ -78,12 +79,7 @@ function keptOffWords(service: Service): string | null {
     | undefined;
   if (service.enabled || check?.status !== "not_started") return null;
   if (check.reason === "needkey") return "Waiting for the owner to add a key";
-  const record = service as Service & {
-    process?: { driver?: string; legacy_lifecycle?: { driver?: string } };
-    lifecycle?: { driver?: string };
-  };
-  const driver = record.process?.legacy_lifecycle?.driver ?? record.process?.driver ?? record.lifecycle?.driver;
-  return driver === "command"
+  return startsOnDemand(service)
     ? "Not started; checked on first start"
     : "Not checked yet; checked when you turn it on or press Check now";
 }
@@ -158,6 +154,7 @@ function EnginesContents() {
     refetchInterval: 30_000,
   });
   const services = servicesFromRegistry(registryData);
+  const commandsOff = useHostCommandsOff(!openEngineId && services.some((service) => service.enabled && startsOnDemand(service)));
   const selectedService = selectedServiceId
     ? services.find((service) => service.id === selectedServiceId)
     : undefined;
@@ -254,6 +251,7 @@ function EnginesContents() {
       backend as { observed_at_s?: number | null } | undefined
     )?.observed_at_s;
     const keptOff = keptOffWords(service);
+    const cannotStart = commandsOff && service.enabled && startsOnDemand(service);
     const checkedAt =
       typeof observedAt === "number" &&
       Number.isFinite(observedAt) &&
@@ -281,7 +279,9 @@ function EnginesContents() {
                 {title}
               </h3>
               <span className="flex shrink-0">
-                {stateKey === "ready" && serviceState.label === "Ready" ? (
+                {cannotStart ? (
+                  <StateWord tone="off" word="On" />
+                ) : stateKey === "ready" && serviceState.label === "Ready" ? (
                   <StateWord tone="ok" word="Ready" />
                 ) : (
                   <StateBadge
@@ -295,7 +295,7 @@ function EnginesContents() {
                 )}
               </span>
             </div>
-            {keptOff ? (
+            {cannotStart ? null : keptOff ? (
               <p className="text-meta text-muted-foreground mt-0.5 truncate">
                 {keptOff}
               </p>
@@ -311,6 +311,9 @@ function EnginesContents() {
               </p>
             )}
           </button>
+          {cannotStart && (
+            <p className="text-meta text-muted-foreground pb-1"><HostCommandsNotice /></p>
+          )}
         </TableCell>
         <TableCell className="w-12 text-right">
           <OverflowMenu label={`Actions for ${title}`}>
@@ -368,6 +371,8 @@ function EnginesContents() {
         <EngineRecordPage
           serviceId={openEngineId}
           notice={notice}
+          runtimeLabel={engineHealthPresentation(true, observationAvailable, healthByService.get(openEngineId),
+            backends.get(openEngineId)?.live_status ?? backends.get(openEngineId)?.status).label}
           onDismissNotice={() => setNotice(null)}
           onBack={backToList}
           onOpenEngine={openEngine}

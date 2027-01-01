@@ -55,6 +55,7 @@ export interface PreviewState {
   /** The owner has typed since the answer on screen was asked for. */
   pending: boolean;
   failed: boolean;
+  retry: () => void;
 }
 
 /** The dry run for the values on screen, asked for after the owner stops typing. */
@@ -77,7 +78,8 @@ export function useProcessPreview(definition: EngineDefinition | null, values: S
   return {
     preview: active ? query.data : undefined,
     pending: active && (settled !== body || query.isFetching),
-    failed: active && query.isError,
+    failed: active && settled === body && query.isError,
+    retry: () => { void query.refetch(); },
   };
 }
 

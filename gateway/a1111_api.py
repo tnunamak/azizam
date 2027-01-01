@@ -151,6 +151,35 @@ def resolve_model(deps: A1111Deps, title: str) -> dict[str, Any]:
     raise validation_error("sd_model_checkpoint", f"unknown model {title!r}; see GET /sdapi/v1/sd-models")
 
 
+def _entries_by_title(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    by_title: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        for title in (entry["short_id"], entry["id"], *(entry.get("aliases") or [])):
+            # Match resolve_model's first-entry precedence for collisions.
+            by_title.setdefault(title, entry)
+    return by_title
+
+
+def _model_visible(auth: Any, title: str, entry: dict[str, Any]) -> bool:
+    return discovery_allows(getattr(auth, "identity", None), PolicyRequest(
+        protocol=POLICY_PROTOCOLS[_IMAGE_CAPABILITY], intent=IMAGE_INTENT,
+        model=title, workflow=entry["id"],
+    ))
+
+
+def _visible_titles(deps: A1111Deps, auth: Any, entries: list[dict[str, Any]],
+                    by_title: dict[str, dict[str, Any]]) -> list[str]:
+    return [title for title in model_titles(deps, entries=entries) if _model_visible(auth, title, by_title[title])]
+
+
+def _selected_model(deps: A1111Deps, auth: Any, title: str) -> str | None:
+    entries = _image_entries(deps)
+    by_title = _entries_by_title(entries)
+    if title in by_title and _model_visible(auth, title, by_title[title]):
+        return title
+    return next(iter(_visible_titles(deps, auth, entries, by_title)), None)
+
+
 def _enum_values(deps: A1111Deps, name: str) -> list[str]:
     seen: list[str] = []
     for entry in _image_entries(deps):
@@ -267,14 +296,15 @@ def map_payload(deps: A1111Deps, payload: Mapping[str, Any], title: str) -> tupl
         else:
             ignored.append("cfg_scale")
 
-    for key, input_name, allowed in (
-        ("sampler_name", "sampler", _enum_values(deps, "sampler")),
-        ("scheduler", "scheduler", _enum_values(deps, "scheduler")),
+    for key, input_name, default in (
+        ("sampler_name", "sampler", DEFAULT_SAMPLER),
+        ("scheduler", "scheduler", DEFAULT_SCHEDULER),
     ):
         raw = payload.get(key)
-        if not raw or raw in (DEFAULT_SAMPLER, DEFAULT_SCHEDULER):
+        if not raw or str(raw).strip().lower() == default.lower():
             continue
-        mapped = _sampler_to_gateway(str(raw), allowed) if input_name in props else None
+        allowed = (props.get(input_name) or {}).get("enum") or []
+        mapped = _sampler_to_gateway(str(raw), allowed)
         if mapped:
             inputs[input_name] = mapped
         else:
@@ -378,7 +408,7 @@ def register_a1111_routes(app: FastAPI, deps: A1111Deps, *, prefix: str = "/sdap
 
     async def options(request: Request, auth: Any, session: Session) -> Response:
         return JSONResponse({
-            "sd_model_checkpoint": session.model, "sd_vae": "Automatic", "CLIP_stop_at_last_layers": 1,
+            "sd_model_checkpoint": _selected_model(deps, auth, session.model), "sd_vae": "Automatic", "CLIP_stop_at_last_layers": 1,
             "samples_format": "png", "sd_checkpoint_hash": "", "send_seed": True,
         })
 
@@ -394,23 +424,17 @@ def register_a1111_routes(app: FastAPI, deps: A1111Deps, *, prefix: str = "/sdap
             raise validation_error(unsupported[0], f"setting {unsupported[0]!r} cannot be changed through this adapter")
         if "sd_model_checkpoint" in body:
             title = str(body["sd_model_checkpoint"])
-            resolve_model(deps, title)
+            entry = _entries_by_title(_image_entries(deps)).get(title)
+            if entry is None or not _model_visible(auth, title, entry):
+                raise validation_error("sd_model_checkpoint", "unknown model; see GET /sdapi/v1/sd-models")
             session.model = title
         return JSONResponse(None)
 
     async def sd_models(request: Request, auth: Any, session: Session) -> Response:
         entries = _image_entries(deps)
-        by_title = {}
-        for entry in entries:
-            for title in (entry["short_id"], entry["id"], *(entry.get("aliases") or [])):
-                # Match resolve_model's first-entry precedence for collisions.
-                by_title.setdefault(title, entry)
+        titles = _visible_titles(deps, auth, entries, _entries_by_title(entries))
         return JSONResponse([{"title": t, "model_name": t, "hash": None, "sha256": None, "filename": t, "config": None}
-                             for t in model_titles(deps, entries=entries)
-                             if discovery_allows(getattr(auth, "identity", None), PolicyRequest(
-                                 protocol=POLICY_PROTOCOLS[_IMAGE_CAPABILITY], intent=IMAGE_INTENT,
-                                 model=t, workflow=by_title[t]["id"],
-                             ))])
+                             for t in titles])
 
     async def samplers(request: Request, auth: Any, session: Session) -> Response:
         names = [DEFAULT_SAMPLER] + [SAMPLER_DISPLAY.get(v, v) for v in _enum_values(deps, "sampler")]
@@ -434,7 +458,7 @@ def register_a1111_routes(app: FastAPI, deps: A1111Deps, *, prefix: str = "/sdap
             "state": {"skipped": False, "interrupted": bool(session.interrupted_tasks), "stopping_generation": False, "job": "",
                       "job_count": running, "job_timestamp": time.strftime("%Y%m%d%H%M%S"), "job_no": 0,
                       "sampling_step": 0, "sampling_steps": 0},
-            "current_image": None, "textinfo": None,
+            "current_image": None, "textinfo": "Working…" if running else None,
         })
 
     async def interrupt(request: Request, auth: Any, session: Session) -> Response:
@@ -455,7 +479,11 @@ def register_a1111_routes(app: FastAPI, deps: A1111Deps, *, prefix: str = "/sdap
             control = _prompt_control(payload)
         except retention.PromptModeError as exc:
             return JSONResponse(retention.prompt_mode_refusal(exc), status_code=400)
-        title = str(payload.get("model") or (payload.get("override_settings") or {}).get("sd_model_checkpoint") or session.model)
+        overrides = payload.get("override_settings")
+        override_model = overrides.get("sd_model_checkpoint") if isinstance(overrides, Mapping) else None
+        requested_model = payload.get("model") or override_model
+        # If discovery offers no fallback, let the execution route return its usual policy refusal.
+        title = str(requested_model or _selected_model(deps, auth, session.model) or session.model)
         entry, inputs, ignored, count, seed = map_payload(deps, payload, title)
         route = entry["execution"]["sync"]
         built = await build_request(lambda *_: None, request, auth, entry, route, inputs, wrap_intent=None, response_format="b64_json")
