@@ -136,6 +136,9 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
         if ident in recipes:
             raise ValueError(f"recipe {ident!r}: id is used by more than one recipe")
         where, clip, join = f"recipe {ident!r}", recipe["clip"], recipe["join"]
+        kind = recipe.get("kind", "loop")
+        if kind not in ("loop", "shots"):
+            raise ValueError(f"{where}: kind is loop or shots")
         fps = clip.get("fps")
         if not _finite_number(fps) or fps <= 0:
             raise ValueError(f"{where}: clip.fps must be a positive finite number")
@@ -162,12 +165,13 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: a recipe that takes a sound names the clip's sound_input")
         if not recipe["sizes"] or not frames or min(frames) - skip <= 2 * join["shared_frames"]:
             raise ValueError(f"{where}: needs sizes, and clips longer than their joins")
-        if join["shared_frames"] < 1:
+        if kind == "loop" and join["shared_frames"] < 1:
             raise ValueError(f"{where}: two clips share at least one frame, the picture itself")
-        if recipe["words"].get("hears") and "{words}" not in recipe["words"].get("said", ""):
-            raise ValueError(f"{where}: a recipe that hears the words says where they go")
-        if not recipe["words"]["moves"]:
-            raise ValueError(f"{where}: needs at least one move")
+        if kind == "loop":
+            if recipe["words"].get("hears") and "{words}" not in recipe["words"].get("said", ""):
+                raise ValueError(f"{where}: a recipe that hears the words says where they go")
+            if not recipe["words"]["moves"]:
+                raise ValueError(f"{where}: needs at least one move")
         for place, rule in enumerate(recipe["checks"]):
             if rule["measure"] not in checks.MEASURES and rule["measure"] != "words_heard":
                 raise ValueError(f"{where}: unknown measure {rule['measure']!r}")
@@ -182,6 +186,9 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: a clip made to one part of a sound cannot stand in for another part")
         if recipe["bad_clip"]["then"] not in ("reuse", "best", "fail"):
             raise ValueError(f"{where}: bad_clip.then is reuse, best or fail")
+        if kind == "shots":
+            import long_video_shots  # noqa: PLC0415 - the shots recipe is checked beside the maker that runs it
+            long_video_shots.check_recipe(recipe, where)
         recipes[ident] = recipe
     return recipes
 
@@ -734,6 +741,14 @@ class Maker:
                                       if clip.get("with_faults")]}
 
 
+def _maker(config: Config, job: Job, recipe: dict[str, Any], stop) -> Maker:
+    """The maker for a recipe's kind: a loop on one picture here, a film with cuts in ``long_video_shots``."""
+    if recipe.get("kind") == "shots":
+        import long_video_shots  # noqa: PLC0415 - loaded only for a shots recipe; it builds on Maker above
+        return long_video_shots.maker_class(sys.modules[__name__])(config, job, recipe, stop)
+    return Maker(config, job, recipe, stop)
+
+
 class Jobs:
     """The queue and the one worker. Jobs live in folders, so a restart finds them again."""
 
@@ -842,7 +857,7 @@ class Jobs:
                     raise Unwatched(503, "unwatched", UNWATCHED)  # else hours of card time for nobody
 
             try:
-                Maker(self.config, job, self.config.recipes[job.recipe_id], stop).make()
+                _maker(self.config, job, self.config.recipes[job.recipe_id], stop).make()
             except Canceled:
                 if not job.canceled.is_set():
                     return  # the service stops: the folder says "working", so the next start goes on
@@ -996,7 +1011,7 @@ class Handler(BaseHTTPRequestHandler):
         if job is None or len(pieces) not in (1, 3):
             self._refuse(Refusal(404, "not_found", "Not found."))
         elif len(pieces) == 1:
-            report = Maker(jobs.config, job, jobs.config.recipes[job.recipe_id], lambda: None).report()
+            report = _maker(jobs.config, job, jobs.config.recipes[job.recipe_id], lambda: None).report()
             repeated = len(report.get("repeated_parts", []))
             remark = {}
             if job.state == "ready" and repeated:
