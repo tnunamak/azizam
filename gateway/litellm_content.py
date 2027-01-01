@@ -98,7 +98,8 @@ def child_environment(base: Mapping[str, str], *, declared: set[str]) -> dict[st
     basics = {"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP", "DATABASE_URL",
               "LITELLM_MASTER_KEY", "AZIZAM_INTERNAL_LITELLM_KEY", "SSL_CERT_FILE", "SSL_CERT_DIR",
               "LITELLM_LOCAL_MODEL_COST_MAP", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
-              "http_proxy", "https_proxy", "no_proxy", "all_proxy", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"}
+              "http_proxy", "https_proxy", "no_proxy", "all_proxy", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+              "PRISMA_HOME_DIR", "PRISMA_NODEENV_CACHE_DIR"}
     # Never let a record turn a runtime control back on through an env reference.
     blocked = {"STORE_MODEL_IN_DB", "STORE_PROMPTS_IN_SPEND_LOGS", "DEBUG", "DETAILED_DEBUG"}
     allowed = basics | {name for name in declared if name not in blocked and not name.startswith(("LITELLM_", "OTEL_", "LANGFUSE_"))}
@@ -215,6 +216,7 @@ async def compose_database_unseen(base_url: str) -> bool:
 PROBLEM_FIXES = {
     "not_checked": "Run the pinned no-content launcher and wait for the profile check.",
     "profile_check_unavailable": "Check the pinned no-content launcher, generated config and DATABASE_URL connectivity, then retry.",
+    "database_helper_missing": "Prisma's query engine is gone from the installation (PRISMA_HOME_DIR). Restart Azizam: its start script installs it again.",
     "database_check_unavailable": "Check DATABASE_URL permissions and the pinned database schema, then retry.",
     "database_config_unsafe": "In LiteLLM_Config, disable store_model_in_db and store_prompts_in_spend_logs, enable disable_spend_logs and disable_error_logs, and remove callback and cache overrides.",
     "database_key_unsafe": "Remove metadata.logging overrides from LiteLLM_VerificationToken rows, then retry.",
@@ -304,7 +306,7 @@ class ContentGate:
                 return self.problem
         async with self.lock:
             previous = self.problem
-            generation = None
+            generation = cause = None
             try:
                 # Unavailable process evidence also backs off; no content is admitted. A new process
                 # generation ends the backoff: a child restarted after a config edit is checked at once.
@@ -326,15 +328,16 @@ class ContentGate:
                 if generation != self.generation(base_url):
                     raise ValueError("process restarted during check")
                 self.checked, self.checked_at, self.problem = generation, time.monotonic(), problem
-            except Exception:
+            except Exception as error:
                 self.checked = None
                 self.failed_generation = generation
-                self.problem = "profile_check_unavailable"
+                cause = type(error).__name__  # the class only: a message can hold the database URL
+                self.problem = "database_helper_missing" if cause == "BinaryNotFoundError" else "profile_check_unavailable"
                 self.checked_at = time.monotonic()
             if self.problem not in PROBLEM_FIXES and self.problem is not None:
                 self.problem = "profile_check_unavailable"
             if self.problem != previous:
-                logger.warning("litellm_content_state=%s", self.problem or "verified")
+                logger.warning("litellm_content_state=%s%s", self.problem or "verified", f" cause={cause}" if cause else "")
                 self.retry_seconds = 30
             self.next_check_at = self.checked_at + (3600 if self.problem is None else self.retry_seconds)
             self.retry_seconds = min(60, self.retry_seconds * 2) if self.problem else 30

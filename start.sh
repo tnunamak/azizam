@@ -64,19 +64,19 @@ PY
 export AZIZAM_MANAGE_LITELLM="${AZIZAM_MANAGE_LITELLM:-true}"
 export AZIZAM_LITELLM_PID_FILE="${AZIZAM_LITELLM_PID_FILE:-data/litellm.pid}"
 if [ "$AZIZAM_MANAGE_LITELLM" != "false" ]; then
-    # LiteLLM's virtual-key DB path shells out to the Prisma CLI when
-    # DATABASE_URL is set. In systemd, nvm-managed node is not on PATH, so
-    # prisma-client-py falls back to ~/.cache/prisma-python/nodeenv. If a prior
-    # nodeenv install was interrupted, Prisma raises "Target `bin` directory
-    # does not exist" and LiteLLM may continue with an unmigrated schema. Repair
-    # that exact broken cache and fail fast if Prisma still cannot start.
+    # Prisma, which LiteLLM uses for its database, downloads Node and its query engine. They belong to the installation:
+    # in ~/.cache a cleanup takes them while Azizam runs. Node is pinned, because the newest one can be a version that
+    # nodeenv cannot install (1 January 2027: 27.0.0-alpha).
+    export PRISMA_HOME_DIR="${PRISMA_HOME_DIR:-$PWD/venv/prisma}"
+    export PRISMA_NODEENV_CACHE_DIR="${PRISMA_NODEENV_CACHE_DIR:-$PRISMA_HOME_DIR/nodeenv}"
+    mkdir -p "$PRISMA_HOME_DIR"
+    # Without a node on PATH (systemd has none), install the pinned one, also over what an interrupted install left: Prisma
+    # takes any such folder for a whole one. When Prisma cannot run, do not start: LiteLLM would go on with an unchecked schema.
     if [ -n "${DATABASE_URL:-}" ]; then
-        PRISMA_NODEENV_DIR="${PRISMA_NODEENV_DIR:-$HOME/.cache/prisma-python/nodeenv}"
-        if ! command -v node >/dev/null 2>&1 \
-            && [ -d "$PRISMA_NODEENV_DIR" ] \
-            && [ ! -x "$PRISMA_NODEENV_DIR/bin/node" ]; then
-            echo "[start] Removing incomplete Prisma nodeenv cache: $PRISMA_NODEENV_DIR" >&2
-            rm -rf "$PRISMA_NODEENV_DIR"
+        if ! command -v node >/dev/null 2>&1 && [ ! -x "$PRISMA_NODEENV_CACHE_DIR/bin/node" ]; then
+            echo "[start] Installing Node for Prisma in $PRISMA_NODEENV_CACHE_DIR" >&2
+            timeout "${AZIZAM_PRISMA_PREFLIGHT_TIMEOUT:-90}" python3 -m nodeenv --force --node=26.14.0 "$PRISMA_NODEENV_CACHE_DIR" >&2 \
+                || echo "[start] Node could not be installed; Prisma is tried without it." >&2
         fi
         if ! timeout "${AZIZAM_PRISMA_PREFLIGHT_TIMEOUT:-90}" python3 -m prisma --version >/dev/null; then
             echo "[start] Prisma CLI preflight failed; refusing to start LiteLLM with an unchecked DB schema." >&2
@@ -85,17 +85,17 @@ if [ "$AZIZAM_MANAGE_LITELLM" != "false" ]; then
     fi
 
     # LiteLLM imports the generated Prisma client even without DATABASE_URL.
-    # A requirements install does not generate it. Regenerate after a schema
-    # or requirements change, and repair a missing client on an existing venv.
+    # A requirements install does not generate it. Regenerate after a schema, requirements
+    # or folder change, and when the client or the query engine it points to is missing.
     PRISMA_SCHEMA="$(python3 -c 'from importlib.util import find_spec; from pathlib import Path; print(Path(next(iter(find_spec("litellm").submodule_search_locations))) / "proxy" / "schema.prisma")')"
     if [ ! -f "$PRISMA_SCHEMA" ]; then
         echo "[start] LiteLLM Prisma schema is missing; refusing to start." >&2
         exit 1
     fi
-    PRISMA_HASH="$(sha256sum "$PRISMA_SCHEMA" | cut -d' ' -f1):$REQ_HASH"
+    PRISMA_HASH="$(sha256sum "$PRISMA_SCHEMA" | cut -d' ' -f1):$REQ_HASH:$PRISMA_HOME_DIR"
     PRISMA_STAMP="venv/.prisma-generated.sha256"
     if [ ! -f "$PRISMA_STAMP" ] || [ "$(cat "$PRISMA_STAMP")" != "$PRISMA_HASH" ] \
-        || ! python3 -c 'from prisma import Prisma' >/dev/null 2>&1; then
+        || ! python3 -c 'from prisma.client import BINARY_PATHS; from prisma.engine.utils import ensure; ensure(BINARY_PATHS.query_engine)' >/dev/null 2>&1; then
         if ! timeout "${AZIZAM_PRISMA_PREFLIGHT_TIMEOUT:-90}" python3 -m prisma generate --schema "$PRISMA_SCHEMA"; then
             echo "[start] Prisma client generation failed; refusing to start LiteLLM." >&2
             exit 1

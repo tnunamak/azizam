@@ -270,6 +270,21 @@ def test_every_substrate_url_caller_is_classified():
         assert source.index('await execution_refusal(') < source.index('await wait_while_starting(') < source.index('litellm_url(')
 
 
+def test_a_missing_query_engine_is_named_as_such(monkeypatch, caplog):
+    """1 January 2027: a cleanup removed the engine, and the refusal told the owner to look at the database."""
+    class BinaryNotFoundError(Exception): ...
+    async def check(_):
+        raise BinaryNotFoundError('/private/path')
+    monkeypatch.setenv('AZIZAM_MANAGE_LITELLM', 'true')
+    gate = content.ContentGate()
+    monkeypatch.setattr(gate, 'generation', lambda _: (1,))
+    monkeypatch.setattr(content, 'database_problem', check)
+    with caplog.at_level('WARNING'):
+        assert asyncio.run(gate.check('http://localhost:4011')) == 'database_helper_missing'
+    assert [r.getMessage() for r in caplog.records] == ['litellm_content_state=database_helper_missing cause=BinaryNotFoundError']
+    assert content.PROBLEM_FIXES['database_helper_missing'] in gate.status('http://localhost:4011')['detail']
+
+
 def test_restart_during_check_cannot_reuse_approval(monkeypatch):
     monkeypatch.setenv('AZIZAM_MANAGE_LITELLM', 'true')
     gate = content.ContentGate()
@@ -480,7 +495,7 @@ def test_failed_database_checks_back_off_without_exception_contents(monkeypatch,
             assert len(calls) == count
     with caplog.at_level('WARNING'):
         asyncio.run(run())
-    assert [r.getMessage() for r in caplog.records] == ['litellm_content_state=profile_check_unavailable']
+    assert [r.getMessage() for r in caplog.records] == ['litellm_content_state=profile_check_unavailable cause=OSError']
     assert 'private-connection-string' not in str(gate.status('fixture')) + caplog.text
 
 
