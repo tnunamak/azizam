@@ -174,7 +174,7 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
         if recipe["sound"] != "none" and not clip.get("sound_input"):
             raise ValueError(f"{where}: a recipe that takes a sound names the clip's sound_input")
         if (not recipe["sizes"] or not frames
-                or min(frames) - skip <= max(2 * join["shared_frames"], join["shared_frames"] + 2 * (most_cut or 0))):
+                or min(frames) - skip <= max(2 * join["shared_frames"], join["shared_frames"] + 4 * (most_cut or 0))):
             raise ValueError(f"{where}: needs sizes, and clips longer than their joins")
         if kind == "loop" and join["shared_frames"] < 1:
             raise ValueError(f"{where}: two clips share at least one frame, the picture itself")

@@ -107,11 +107,11 @@ Without `offer` in its config the service offers `still-minute` only. The others
    - with a sound: the try with the fewest soft faults is used, and the report names it. If all tries have a hard fault, the
      job fails in plain words, keeps the good clips, and the same request goes on from there.
 7. **Join.** Neighbours overlap by 4 frames and are blended there; both rest on the picture. Without a given sound, that rest is
-   measured first (`engines/long_video_joins.py`): the frames at the end of one clip and the start of the next that have hardly moved
-   from the picture and hardly move from frame to frame, where "hardly" is read from the clip's own noise, so slow wind or water in
-   the background is not the subject moving and does not hide a rest. Resting frames are then cut, at most `most_cut_frames` from each
-   side (12 for `still-minute`, 24 for `still-minute-fine`), and only while the frames that meet, and every pair the blend shows, are
-   no farther apart than `join_limit` times the usual step inside a clip; the movement itself is never cut into, and when that cannot
+   measured first (`engines/long_video_joins.py`): the frames at the end of one clip and the start of the next that are no farther
+   from the picture than a tenth of the clip's movement. The change from frame to frame says nothing here: on the first real film the
+   grain changed each frame by 0.3 levels and a slow movement by 0.5. Resting frames are then cut, at most twice `most_cut_frames` at
+   one join (12 for `still-minute`, 24 for `still-minute-fine`), and only while the frames that meet, and every pair the blend shows,
+   are no farther apart than `join_limit` times the usual step inside a clip; the movement itself is never cut into, and when that cannot
    be shown nothing is cut. The number of clips is planned counting those cuts, so the ordered length is still reached, which can mean
    a few clips more; those the length turns out not to need are left out at the end, a repeat or a faulty one first. The report of a job says at each join how long the rest was before and after. A clip's own sound is cut with its picture
    and blended over the same 4 frames, so sound and picture stay together, after each clip's loudness moved at most 6 dB towards the

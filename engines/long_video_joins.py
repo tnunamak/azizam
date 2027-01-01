@@ -6,17 +6,19 @@ join blends, must be as alike as two neighbouring frames inside a clip usually a
 is cut.
 
 Frames are the small pictures ``long_video_checks`` measures with (mean absolute colour levels, 0 to 255), and the
-picture is the same size. What counts as resting is read from the clip itself, not from a fixed number: a model may
-show the whole clip a little darker than the picture, and slow noise (wind, water, breathing in the background) may
-move every frame a little without the subject moving. So the noise of the clip -- its smallest steps and the spread
-of its frames nearest the picture -- sets the limits, multiplied by the recipe's ``join_limit``, and those limits are
-also capped against the size of the clip's own movement. A clip with no clear movement beyond its noise is never cut:
-its rest cannot be told from the whole clip, and cutting it would only shorten the video.
+picture is the same size. What counts as resting is read from the clip itself, not from a fixed number: how far its
+frames get from the picture, less the distance that even its nearest frames keep (a model may show the whole clip a
+little darker, or with other grain). A clip with no clear movement is never cut: its rest cannot be told from the
+whole clip, and cutting it would only shorten the video.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from statistics import median
+
+REST = 0.1    # a frame rests when it is no farther from the picture than this part of the clip's largest movement
+WORSE = 1.25  # a cut join may be this much farther apart than the uncut one; the blend hides that
+LEAST = 0.5   # colour levels: a clip that moves less than this all in all has no movement to tell a rest from
 
 
 def distance(one: bytes, other: bytes) -> float:
@@ -37,7 +39,6 @@ class Rest:
     end: int
     moved: bool
     usual_step: float
-    noise_step: float
 
 
 @dataclass(frozen=True)
@@ -56,69 +57,48 @@ class Cut:
     meeting: float
 
 
-def _noise(values: list[float], part: int = 4) -> float:
-    """The far edge of the smallest ``part``-th of ``values``: a noise scale of a clip, whose resting frames may
-    be few. The quarter serves the resting limits; the eighth, whether there is movement beyond the noise at all."""
-    ordered = sorted(values)
-    return ordered[max(1, len(ordered) // part) - 1]
-
-
-def _movement(values: list[float]) -> float:
-    """The middle of the largest quarter of ``values``: the size of a clip's movement steps."""
-    ordered = sorted(values)
-    return median(ordered[-max(1, len(ordered) // 4):])
-
-
 def measure_rest(frames: list[bytes], picture: bytes, limit: float) -> Rest:
-    """The resting frames at both ends of one clip: frames that have hardly moved from the picture and hardly move
-    from frame to frame, where "hardly" is ``limit`` times the clip's own noise, capped against its movement.
+    """The resting frames at both ends of one clip: those no farther from the picture than a tenth of its movement.
 
-    One frame alone is the picture itself, not a rest, so a run of one counts as none: a clip that moves from its
+    Only the distance from the picture tells a rest. The change from one frame to the next does not: grain changes
+    every frame of a real clip about half as much as a person's slow movement does.
+
+    One or two frames are the picture itself, not a rest, so such a run counts as none: a clip that moves from its
     first frame, or moves until its last, rests for no frames at that end.
     """
-    if len(frames) < 3:
-        return Rest(0, 0, False, 0.0, 0.0)
-    steps = [distance(a, b) for a, b in zip(frames, frames[1:])]
+    if len(frames) < 5:
+        return Rest(0, 0, False, 0.0)
+    usual_step = median(distance(a, b) for a, b in zip(frames, frames[1:]))
     away = [distance(frame, picture) for frame in frames]
-    # The clip's own resting distance from the picture: a model may show every frame a little darker, the same in
-    # each clip, and that offset is not movement. Only how much farther than its nearest frames a frame is counts.
+    # The clip's own resting distance from the picture: a model may show every frame a little darker, or with other
+    # grain, and that offset is not movement. Only how much farther than its nearest frames a frame is counts.
     base = median(sorted(away)[:max(1, len(away) // 8)])
-    excess = [value - base for value in away]
-    movement = max(excess)
-    noise_step = _noise(steps)
-    move_step = _movement(steps)
-    noise_away = max(0.0, _noise(away) - base)
-    low_step, low_away = _noise(steps, 8), max(0.0, _noise(away, 8) - base)
-    step_limit = min(limit * noise_step, move_step / 3) if move_step > 0 else 0.0
-    away_limit = min(limit * max(noise_away, noise_step), movement / 4) if movement > 0 else 0.0
-    near = [value <= away_limit for value in excess]
-
-    start = 0
-    while start < len(frames) and near[start] and (start == 0 or steps[start - 1] <= step_limit):
-        start += 1
-    end = 0
-    while end < len(frames) and near[-1 - end] and (end == 0 or steps[-end] <= step_limit):
-        end += 1
-    # Clear movement beyond the noise, in how far the clip gets from the picture and in how fast it moves there.
-    # Slow noise alone reaches neither, so a clip of wind over a resting picture is not cut, and neither is a frozen
-    # one; the same doubt keeps a clip whose movement is only a little stronger than its noise whole.
-    moved = movement > limit * low_away and move_step > limit * low_step
-    return Rest(start if start > 1 else 0, end if end > 1 else 0, moved, median(steps), noise_step)
+    movement = max(median(away[at - 2:at + 3]) for at in range(2, len(away) - 2)) - base
+    # How unsteady the distance itself is, from one frame to the next, with any steady movement taken out.
+    unsteady = median(abs(a - 2 * b + c) for a, b, c in zip(away, away[1:], away[2:]))
+    near = [value - base <= max(REST * movement, min(unsteady, movement / 4)) for value in away]
+    start = next((at for at, rests in enumerate(near) if not rests), len(near))
+    end = next((at for at, rests in enumerate(reversed(near)) if not rests), len(near))
+    return Rest(start if start > 2 else 0, end if end > 2 else 0, movement > max(LEAST, limit * unsteady), usual_step)
 
 
 def choose_cut(left: list[bytes], left_rest: Rest, right: list[bytes], right_rest: Rest, *,
                most_cut: int, limit: float, shared: int) -> Cut:
-    """The cut at one join that removes the most resting frames, at most ``most_cut`` from each side.
+    """The cut at one join that removes the most resting frames, at most twice ``most_cut``.
+
+    The rest is often all on one side: a model lets a movement run out slowly and starts the next one at once. So the
+    limit counts for the join, not for each side.
 
     Only resting frames may go, so the movement is never cut into. The frames that meet, and every pair of frames
     the join blends, must be no farther apart than ``limit`` times the usual step inside a clip (with the floor
-    ``largest_step`` uses, so a very still clip does not demand an exact match). If even the uncut join is farther
-    apart than that, nothing is cut: the join stays as it was, and the report says so.
+    ``largest_step`` uses, so a very still clip does not demand an exact match). Two clips differ in grain and light
+    even where both rest, so a join may also be up to a quarter farther apart than it is uncut. If the uncut join is
+    more than twice over the limit, nothing is cut: the join stays as it was, and the report says so.
     """
     rest_before = max(0, left_rest.end + right_rest.start - shared)
     meeting = distance(left[-1], right[0])
-    most_left = min(most_cut, left_rest.end, len(left) - shared) if left_rest.moved else 0
-    most_right = min(most_cut, right_rest.start, len(right) - shared) if right_rest.moved else 0
+    most_left = min(2 * most_cut, left_rest.end, len(left) - shared) if left_rest.moved else 0
+    most_right = min(2 * most_cut, right_rest.start, len(right) - shared) if right_rest.moved else 0
     if most_left <= 0 and most_right <= 0:
         return Cut(0, 0, rest_before, rest_before, meeting)
     allowed = limit * max(left_rest.usual_step, right_rest.usual_step, 0.25)
@@ -126,9 +106,12 @@ def choose_cut(left: list[bytes], left_rest: Rest, right: list[bytes], right_res
     apart = {(i, j): distance(left[i], right[j])
              for i in range(len(left) - shared - most_left, len(left))
              for j in range(most_right + shared)}
+    uncut = max(apart[(len(left) - shared + at, at)] for at in range(shared))
+    if uncut <= 2 * allowed:
+        allowed = max(allowed, WORSE * uncut)
     best: tuple[int, int, float] | None = None
     for cut_left in range(most_left + 1):
-        for cut_right in range(most_right + 1):
+        for cut_right in range(min(most_right, 2 * most_cut - cut_left) + 1):
             worst = max([apart[(len(left) - 1 - cut_left, cut_right)]]
                         + [apart[(len(left) - shared - cut_left + at, cut_right + at)] for at in range(shared)])
             if worst > allowed:
@@ -147,7 +130,7 @@ def choose_cut(left: list[bytes], left_rest: Rest, right: list[bytes], right_res
 def clips_needed(wanted: int, longest: int, shared: int, most_cut: int) -> int:
     """How many clips of ``longest`` kept frames reach ``wanted`` frames, counting what the joins may cut.
 
-    Each join blends ``shared`` frames and may cut ``most_cut`` resting frames from each side, so a clip after the
+    Each join blends ``shared`` frames and may cut twice ``most_cut`` resting frames, so a clip after the
     first adds ``longest - shared - 2 * most_cut`` frames in the worst case. Planning on that worst case is what
     keeps the ordered length when every join rests as long as the recipe allows cutting; with ``most_cut`` zero
     this is the count as it was before rests were cut.

@@ -50,12 +50,13 @@ def picture(tmp_path_factory):
 
 
 def make_clip(path: Path, kind: str = "rest", tone: int | None = None) -> Path:
-    """One clip of ``FRAMES`` frames; ``wind`` is the resting clip under slow noise, ``tone`` its own sound."""
-    extra = ",noise=alls=12:allf=t+u,tmix=frames=5" if kind == "wind" else ""
+    """One clip of ``FRAMES`` frames; ``wind`` is the resting clip under slow noise, ``grain`` under new noise in every
+    frame, and ``tone`` is its own sound."""
+    extra = {"wind": ",noise=alls=12:allf=t+u,tmix=frames=5", "grain": ",noise=alls=60:allf=t+u"}.get(kind, "")
     sound = ["-f", "lavfi", "-i", f"sine={tone}:r=48000"] if tone else []
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x404040:s={W}x{H}:r={FPS}",
                     "-f", "lavfi", "-i", f"color=white:s=32x{H}:r={FPS}", *sound, "-filter_complex",
-                    f"[0:v][1:v]overlay=x='{PATHS['rest' if kind == 'wind' else kind]}':y=0:eval=frame{extra}[v]",
+                    f"[0:v][1:v]overlay=x='{PATHS['rest' if extra else kind]}':y=0:eval=frame{extra}[v]",
                     "-map", "[v]", *(["-map", "2:a"] if tone else []), "-frames:v", str(FRAMES),
                     "-t", f"{FRAMES / FPS:.6f}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "8",
                     "-pix_fmt", "yuv420p", *(["-c:a", "aac"] if tone else []), str(path)], check=True)
@@ -89,8 +90,11 @@ def test_a_clip_that_never_rests_or_moves_until_its_last_frame_is_not_cut_into(t
                 assert (cut.left, cut.right) == (0, 0)
 
 
-def test_slow_noise_over_a_resting_picture_neither_counts_as_movement_nor_hides_the_rest(tmp_path, picture):
-    clip, rest = measured(make_clip(tmp_path / "wind.mp4", "wind"), picture)
+@pytest.mark.parametrize("noise", ["wind", "grain"])
+def test_noise_over_a_resting_picture_neither_counts_as_movement_nor_hides_the_rest(tmp_path, picture, noise):
+    # Grain is what the first real film had: it changed every frame about half as much as the movement did, and a
+    # measure that looked at the change from frame to frame found no movement in any clip and cut nothing.
+    clip, rest = measured(make_clip(tmp_path / "noisy.mp4", noise), picture)
     assert abs(rest.start - 10) <= 1 and abs(rest.end - 12) <= 3, rest
     cut = joins.choose_cut(clip.frames, rest, clip.frames, rest, most_cut=12, limit=LIMIT, shared=SHARED)
     assert cut.left + cut.right > 0 and cut.rest_after <= SHARED, cut
