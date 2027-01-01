@@ -94,7 +94,7 @@ class ShotGateway(ClipGateway):
             elif kind in ("good", "slow"):
                 source = folder / f"{number}-source.png"
                 source.write_bytes(order["source_image"])
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-vf", f"hue=h={30 * number}",
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-vf", f"hue=h={50 * (number + 1)}",
                                 "-frames:v", "1", str(picture)], check=True)
             if picture.is_file():
                 job["bytes"] = picture.read_bytes()
