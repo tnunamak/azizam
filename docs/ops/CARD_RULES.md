@@ -26,6 +26,7 @@ piece of work, although it is sent in parts. A long spoken answer that is sent i
 | `card_rules` | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `false` | the check decides; off, it only watches |
+| `engines` | none | a list of services: the check decides for these only, and watches the others. Without it, it decides for every engine |
 | `wait_s` | `120` | the longest time that a request waits; an unload that has begun may add up to 30 seconds |
 | `job_wait_s` | `1800` | the longest time that a job waits |
 
@@ -37,6 +38,9 @@ piece of work, although it is sent in parts. A long spoken answer that is sent i
 {"items": [{"section": "resource_admission", "pointer": "/card_rules/enabled", "op": "set", "value": true}],
  "if_match": {"resource_admission": "<revision>"}, "note": "The card check decides"}
 ```
+
+Start with the engine whose requests fail for lack of memory: set `/card_rules/engines` to its service in the same change. Its
+requests then wait, or ask idle engines to leave, while every other engine works as before.
 
 To undo it, send the same with `false`, or `POST /admin/api/config/changes/{change_id}/revert` with the same `if_match`. Both need
 the revision of that moment, apply at once and need no restart. Requests that wait at that moment go on as if there was no check.

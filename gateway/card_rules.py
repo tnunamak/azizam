@@ -15,7 +15,8 @@ What an engine needs is data on its service record: its cards (``resources.gpu.d
 (``resources.job_vram_gb``, by workflow) and how to unload it (``residency.unload``). An
 engine that states no amount is *unknown*: it is let through as before and recorded, never guessed.
 
-The rule is off by default. While it is off it decides and records and changes nothing (``mode`` "shadow").
+The rule is off by default, and the owner can switch it on for some engines only. Where it is off it records what it would
+decide and changes nothing (``mode`` "shadow").
 
 The order-dependent parts are model-checked in docs/design/card-rules-tla. State is in memory: one gateway process serves
 one database. After a restart an engine with its own queue counts as at work until its queue reads empty.
@@ -29,7 +30,7 @@ import inspect
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
@@ -230,11 +231,12 @@ class CardRules:
     def __init__(
         self, *, read: Callable[[], CardReading], release: Callable[[str], Awaitable[bool]],
         queue_is_empty: Callable[[str], Awaitable[bool]], record: Callable[[dict[str, Any]], None] | None = None,
-        enabled: Callable[[], bool] = lambda: False, wait_s: Callable[[], float] = lambda: DEFAULT_WAIT_S,
+        enabled: Callable[[], bool] = lambda: False, only: Callable[[], Sequence[str] | None] = lambda: None,
+        wait_s: Callable[[], float] = lambda: DEFAULT_WAIT_S,
         job_wait_s: Callable[[], float] = lambda: DEFAULT_JOB_WAIT_S, tidy: Callable[[], None] = lambda: None,
     ) -> None:
         self._read, self._release, self._queue_is_empty = read, release, queue_is_empty
-        self._record, self._enabled, self._wait_s, self._job_wait_s = record, enabled, wait_s, job_wait_s
+        self._record, self._enabled, self._only, self._wait_s, self._job_wait_s = record, enabled, only, wait_s, job_wait_s
         # Ends the holdings of answers that were dropped without a close; asked before a wait concludes anything.
         self._tidy = tidy
         # Never held while calling out. ``engine_egress`` may call in while it holds its own lock, never the reverse.
@@ -251,7 +253,7 @@ class CardRules:
         self._making: list[tuple[CardReading, asyncio.Task[CardReading | None]]] = []
         self._readable = True
         self._last_work: dict[str, float] = {}
-        self._was_enabled = False
+        self._decided: set[str] = set()     # the engines that the rule decided for when it was last asked
         self._shadow: set[asyncio.Task[None]] = set()
         self._rows: dict[tuple[Any, ...], dict[str, Any]] = {}
         self._waits: dict[tuple[str, str, str, str], dict[str, int]] = {}
@@ -287,7 +289,7 @@ class CardRules:
         of the record, for a holding around work whose requests are counted themselves. ``cancelled`` ends the wait, and
         ``on_wait`` is told once, with the longest time, when there is one."""
         started = time.monotonic()
-        if not self._authority():
+        if not self._authority(engine):
             self._watch(engine, quiet, need_mb)
             return Hold(self, engine.id)
         with self._lock:
@@ -354,16 +356,20 @@ class CardRules:
         """The longest time that one request waits."""
         return float(self._wait_s())
 
-    def _authority(self) -> bool:
-        enabled = bool(self._enabled())
-        if enabled != self._was_enabled:
+    def _authority(self, engine: Engine) -> bool:
+        """Whether the rule decides for this engine. It only watches the engines that the owner's list leaves out."""
+        only = self._only()
+        decides = bool(self._enabled()) and (only is None or not {engine.id, *engine.services}.isdisjoint(only))
+        if decides != (engine.id in self._decided):
             with self._lock:
-                self._was_enabled = enabled
-                if enabled:
+                if not decides:
+                    self._decided.discard(engine.id)
+                else:
+                    self._decided.add(engine.id)
                     # What started while the rule only watched was never checked: it keeps others out, and nothing joins it.
-                    for holding in self._held.values():
+                    if (holding := self._held.get(engine.id)) is not None:
                         holding.granted = False
-        return enabled
+        return decides
 
     def _joins(self, engine: Engine, need_mb: int | None) -> bool:
         """True when this work belongs to a holding whose room was checked for at least as much."""
@@ -436,7 +442,7 @@ class CardRules:
         try:
             while True:
                 ticket.wake.clear()
-                if not self._authority():  # the owner switched the rule off
+                if not self._authority(engine):  # the owner switched the rule off
                     return self._grant(engine, need_mb)
                 with self._lock:
                     first = self._first(ticket)
@@ -601,7 +607,7 @@ class CardRules:
             if engine_id is None:
                 return True
             holding = self._held.get(engine_id)
-            if self._authority() and holding is not None and holding.count > 0:
+            if self._enabled() and holding is not None and holding.count > 0:
                 return False
             self._mark(engine_id, 1)
             self._claimed.setdefault(service_id, []).append(engine_id)
@@ -751,7 +757,7 @@ class CardRules:
                       for (hour, engine, outcome, beside), row in waits.items()],
             "peaks": [{"day": day, "engine": engine, "card": card, "max_mb": amount} for (day, engine, card), amount in peaks.items()],
             "plan": {
-                "decides": bool(self._enabled()),
+                "decides": bool(self._enabled()), "only": None if (only := self._only()) is None else list(only),
                 "engines": {engine.id: {"services": list(engine.services), "cards": sorted(engine.cards), "need_mb": engine.need_mb,
                                         "can_unload": engine.can_unload, "own_queue": engine.own_queue,
                                         **({"job_mb": dict(engine.job_mb)} if engine.job_mb else {})}

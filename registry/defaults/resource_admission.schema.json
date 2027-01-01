@@ -33,6 +33,10 @@
       "required": ["enabled", "wait_s", "job_wait_s"],
       "properties": {
         "enabled": {"type": "boolean"},
+        "engines": {
+          "description": "The services the check decides for. Without this list it decides for every engine; it only watches the ones left out.",
+          "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}
+        },
         "wait_s": {"type": "integer", "minimum": 1, "maximum": 3600},
         "job_wait_s": {"type": "integer", "minimum": 1, "maximum": 86400}
       }
