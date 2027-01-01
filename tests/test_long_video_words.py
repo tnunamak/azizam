@@ -61,31 +61,34 @@ def test_the_wish_wins_over_the_kind_but_never_over_what_breaks_the_loop():
     assert word_rules.wish_note(WORDS, "her hair blows in the wind") is None
 
 
-def test_a_broken_cut_wrapped_or_unknown_answer_still_makes_the_film(tmp_path, picture, subtests):
-    fallback = [f"{WORDS['scene']} | {move}" for move in WORDS["moves"][:3]]
-    cases = {
-        "wrapped": ("Here it is:\n```json\n" + json.dumps(ANIMAL) + "\n```\nDone.", None),
-        "broken": ("not json at all {", fallback),
-        "cut": ('{"kind": "animal", "scene": "A dog", "moves": ["The dog bre', fallback),
-        "unknown kind": (json.dumps({**ANIMAL, "kind": "robot"}), fallback),
-        "no seeing model": (None, fallback),
-    }
-    for name, (said, prompts) in cases.items():
-        with subtests.test(answer=name), ClipGateway() as gateway, running(tmp_path / name, gateway, RECIPE) as client:
-            gateway.words = said
-            body = wait(client, submit(client, picture, seconds=2.5).json()["job"]["id"])
-            assert body["state"] == "ready", body
-            ordered = [order["prompt"] for order in gateway.orders]
-            assert all(one != other for one, other in zip(ordered, ordered[1:]))
-            if prompts is None:  # the wrapped animal answer was read and checked
-                assert ordered[0].startswith(ANIMAL["scene"])
-                assert not any(word in prompt.lower() for prompt in ordered for word in ("step", "mouth", "enters"))
-                asked = json.dumps(gateway.asked[0])
-                assert "landscape" in asked and "Leave alone" in asked  # the model was told the rules by kind
-            else:
-                assert ordered == prompts  # today's words, exactly
-    # A wish that breaks the loop is left out of the words, and the report says so in one plain sentence.
-    with ClipGateway() as gateway, running(tmp_path / "wish", gateway, RECIPE) as client:
+FALLBACK = [f"{WORDS['scene']} | {move}" for move in WORDS["moves"][:3]]
+
+
+@pytest.mark.parametrize(("said", "prompts"), [
+    pytest.param("Here it is:\n```json\n" + json.dumps(ANIMAL) + "\n```\nDone.", None, id="wrapped"),
+    pytest.param("not json at all {", FALLBACK, id="broken"),
+    pytest.param('{"kind": "animal", "scene": "A dog", "moves": ["The dog bre', FALLBACK, id="cut"),
+    pytest.param(json.dumps({**ANIMAL, "kind": "robot"}), FALLBACK, id="unknown kind"),
+    pytest.param(None, FALLBACK, id="no seeing model"),
+])
+def test_whatever_the_seeing_model_answers_the_film_is_made(tmp_path, picture, said, prompts):
+    with ClipGateway() as gateway, running(tmp_path, gateway, RECIPE) as client:
+        gateway.words = said
+        body = wait(client, submit(client, picture, seconds=2.5).json()["job"]["id"])
+        assert body["state"] == "ready", body
+        ordered = [order["prompt"] for order in gateway.orders]
+        assert all(one != other for one, other in zip(ordered, ordered[1:]))
+        if prompts is None:  # the wrapped animal answer was read and checked
+            assert ordered[0].startswith(ANIMAL["scene"])
+            assert not any(word in prompt.lower() for prompt in ordered for word in ("step", "mouth", "enters"))
+            asked = json.dumps(gateway.asked[0])
+            assert "landscape" in asked and "Leave alone" in asked  # the model was told the rules by kind
+        else:
+            assert ordered == prompts  # today's words, exactly
+
+
+def test_a_wish_that_breaks_the_loop_is_left_out_and_the_report_says_so(tmp_path, picture):
+    with ClipGateway() as gateway, running(tmp_path, gateway, RECIPE) as client:
         gateway.words = "broken"
         wish = "the camera slowly travels round her"
         body = wait(client, submit(client, picture, seconds=2.5, prompt=wish).json()["job"]["id"])
