@@ -34,6 +34,8 @@ const storage = (
   copied: { files: 5581, bytes: 44_000_000_000 },
   to_copy: { files: 0, bytes: 0 },
   only_there: { files: 0, bytes: 0 },
+  keep_here_gb: 10,
+  no_room: false,
   too_large: 0,
   unreadable: 0,
   ...overrides,
@@ -64,7 +66,9 @@ describe("library storage words", () => {
     );
 
     // says all copied, work left, or the server's own sentence
-    expect(storageHeadline(storage())).toBe("All files copied");
+    expect(storageHeadline(storage())).toBe(
+      "All files are there: 5,581 files, 44 GB",
+    );
     expect(
       storageHeadline(
         storage({ to_copy: { files: 412, bytes: 3_000_000_000 } }),
@@ -121,8 +125,16 @@ describe("library storage words", () => {
     expect(tooLargeSentence(2)).toBe(
       "2 files are too large to copy and stay only on this computer.",
     );
-    expect(onlyThereSentence(0)).toBeNull();
-    expect(onlyThereSentence(12)).toBe("12 files are only on this storage.");
+    expect(onlyThereSentence(storage())).toBeNull();
+    const away = { files: 12, bytes: 300 };
+    expect(onlyThereSentence(storage({ only_there: away }))).toMatch(
+      /^12 files are only on this storage, so make sure it has a backup\./,
+    );
+    expect(
+      onlyThereSentence(
+        storage({ only_there: away, keep_here_gb: null, no_room: true }),
+      ),
+    ).toBe("12 files cannot come back: the disk of this computer is too full.");
   });
 
   it("fills and sends the form, and shows a refusal as it is", () => {

@@ -818,6 +818,14 @@
   {
     "auth": "owner-bearer",
     "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.library_storage_api.change_library_storage",
+    "method": "PATCH",
+    "path": "/admin/api/operator/library-storage",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
     "handler": "gateway.library_storage_api.disconnect_library_storage",
     "method": "DELETE",
     "path": "/admin/api/operator/library-storage",

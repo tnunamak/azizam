@@ -1001,6 +1001,12 @@
       "access": "operational"
     },
     {
+      "handler": "gateway.library_storage_api.create_library_storage_router.<locals>.change_library_storage",
+      "method": "PATCH",
+      "path": "/admin/api/operator/library-storage",
+      "access": "operational"
+    },
+    {
       "handler": "gateway.library_storage_api.create_library_storage_router.<locals>.disconnect_library_storage",
       "method": "DELETE",
       "path": "/admin/api/operator/library-storage",

@@ -89,6 +89,7 @@ OWN_RACE = {
     ("PUT", "/admin/api/apps/{app_id}/signed-names"): "the secret a shared app signs people's names with",
     ("DELETE", "/admin/api/apps/{app_id}/signed-names"): "the secret a shared app signs people's names with",
     ("PUT", "/admin/api/operator/library-storage"): "the keys of the Library's storage (tests/test_library_storage_api.py)",
+    ("PATCH", "/admin/api/operator/library-storage"): "how much stays here; saved with the references to its keys (tests/test_library_storage_api.py)",
     ("DELETE", "/admin/api/operator/library-storage"): "the keys of the Library's storage (tests/test_library_storage_api.py)",
     ("PUT", "/admin/api/signin"): "the identity provider's issuer and client secret (tests/test_signin_settings_api.py)",
 }

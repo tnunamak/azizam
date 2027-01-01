@@ -56,6 +56,7 @@ SENSITIVE_ROUTES: tuple[tuple[str, str], ...] = (
     ("PUT", "/admin/api/operator/adapter-uploads"),
     # Where copies of everybody's files go.
     ("PUT", "/admin/api/operator/library-storage"),
+    ("PATCH", "/admin/api/operator/library-storage"),
     ("DELETE", "/admin/api/operator/library-storage"),
     # Who is in, and with which role.
     ("POST", "/admin/api/invites"),

@@ -23,11 +23,13 @@ from urllib.parse import urlsplit
 from gateway import admin_store, log_scrub, secret_refs, session_guard
 from gateway.admin_api import AdminContext
 from gateway.library_copies import Copy
-from gateway.library_files import LIBRARY_FILE, Connected, LibraryFiles, library_id
+from gateway.library_files import LIBRARY_FILE, Connected, LibraryFiles, holds, library_id
 from gateway.library_store import LibraryStore, Place, S3Store, Stat, StoreError
-from gateway.library_sync import LibrarySync, holds, is_copy_of, library_files_in
+from gateway.library_sync import LibrarySync, is_copy_of, library_files_in
 
 SETTING_KEY = "library_storage"
+GB = 10 ** 9
+KEEP_HERE_GB = 10       # what stays on this computer of a storage that is connected for the first time
 
 # What the owner reads when a pass of the copier failed. The state is one of the screen's, the code one of a StoreError.
 _TROUBLE = {
@@ -150,17 +152,20 @@ class LibraryStorage:
                                      self._secret_for(setting["secret_key_ref"], origin))
         except Exception:  # noqa: BLE001 - a lost secret, or an address the S3 library refuses
             store = _NoKeys()
-        self._files.connected = Connected(store, setting["library_id"], setting["checks_bytes"])
+        keep = setting.get("keep_here_gb")
+        self._files.connected = Connected(store, setting["library_id"], setting["checks_bytes"],
+                                          None if keep is None else keep * GB)
         self._sync.wake()
 
     # ---- changing it
 
     def connect(self, place: Place, keys: Keys, *, actor: AdminContext, expected_revision: str | None,
-                take_over: Callable[[LibraryStore, str | None], Callable[[], None]] | None = None) -> None:
+                take_over: Callable[[LibraryStore, str | None], Callable[[], None]] | None = None,
+                keep_everything: bool = False) -> None:
         """Test the storage and use it. ``take_over`` (a restore) accepts the Library of another installation: it gets the
         storage and the id found there, and refuses by raising. What it returns is called when nothing can refuse any more,
         just before the setting is saved. Nothing is kept, here or there, before that."""
-        with self._changing:
+        with self._changing, self._files.staying:
             before = self._still(actor, expected_revision)
             marked = False      # whether this call wrote the id there
             accepted: Callable[[], None] | None = None
@@ -188,16 +193,29 @@ class LibraryStorage:
             except StoreError as exc:
                 status, message = _REFUSALS.get(exc.code, _OTHER_REFUSAL)
                 raise StorageRefused(status, exc.code if exc.code in _REFUSALS else "failed", message) from None
+            keep = None if keep_everything else before.get("keep_here_gb") if before else KEEP_HERE_GB
             try:
                 if accepted is not None:
                     accepted()
-                self._save({**asdict(place), "library_id": found, "checks_bytes": checks_bytes, "connected": True}, before,
-                           keys, actor=actor, expected_revision=expected_revision)
+                self._save({**asdict(place), "library_id": found, "checks_bytes": checks_bytes, "connected": True,
+                            "keep_here_gb": keep}, before, keys, actor=actor, expected_revision=expected_revision)
             except BaseException:
                 if marked:      # else the place would count as the Library of another Azizam the next time
                     with suppress(StoreError):
                         store.delete(LIBRARY_FILE)
                 raise
+            self.open()
+
+    def keep_here(self, body: dict[str, Any], *, actor: AdminContext, expected_revision: str | None) -> None:
+        """How much of the Library stays on this computer too. The copier brings back or frees the difference."""
+        gb = body.get("keep_here_gb")
+        if set(body) != {"keep_here_gb"} or not (gb is None or type(gb) is int and 1 <= gb <= 1_000_000):
+            raise StorageRefused(400, "invalid", "Send keep_here_gb: a whole number of GB from 1, or null to keep everything.")
+        with self._changing, self._files.staying:
+            before = self._still(actor, expected_revision)
+            if not before.get("connected"):
+                raise StorageRefused(409, "not_connected", "No storage is connected, so everything stays on this computer.")
+            self._save({**before, "keep_here_gb": gb}, before, None, actor=actor, expected_revision=expected_revision)
             self.open()
 
     def _still(self, actor: AdminContext, expected_revision: str | None) -> dict[str, Any]:
@@ -215,13 +233,13 @@ class LibraryStorage:
             holds(store, copy, checks_bytes=checks_bytes) for copy in only_there)
 
     def disconnect(self, *, actor: AdminContext, expected_revision: str | None) -> None:
-        with self._changing:
+        with self._changing, self._files.staying:
             before = self._setting()
             if not before.get("connected"):
                 return
             if self._only_there():
-                raise StorageRefused(409, "files_there", "Some files are only on your storage. They must be back on this "
-                                     "computer before you disconnect it.")
+                raise StorageRefused(409, "files_there", "Some files are only on your storage. Keep everything on this computer "
+                                     "first, and disconnect when they are back.")
             # The place and its id stay in the setting: the same storage can be connected again without copying anything twice.
             kept = {key: value for key, value in before.items() if key not in ("access_key_ref", "secret_key_ref")}
             self._save({**kept, "connected": False}, before, None, actor=actor, expected_revision=expected_revision)
@@ -230,7 +248,7 @@ class LibraryStorage:
     def _save(self, value: dict[str, Any], before: dict[str, Any], keys: Keys | None, *, actor: AdminContext,
               expected_revision: str | None) -> None:
         path, made = self._admin_path(), []
-        old = [before[name] for name in ("access_key_ref", "secret_key_ref") if before.get(name)]
+        old = [before[name] for name in ("access_key_ref", "secret_key_ref") if before.get(name) and name not in value]
         try:
             if keys is not None:
                 origin = secret_refs.origin_or_none(value["address"])
@@ -243,7 +261,7 @@ class LibraryStorage:
                 audit_action="operator.library_storage.update", audit_actor_kind=actor.actor_kind,
                 audit_actor_id=actor.audit_actor_id, audit_actor_label=actor.actor_label,
                 audit_target_kind="operator_setting", audit_target_id=SETTING_KEY,
-                audit_metadata={name: value[name] for name in ("address", "bucket", "folder", "connected")})
+                audit_metadata={name: value.get(name) for name in ("address", "bucket", "folder", "connected", "keep_here_gb")})
         except BaseException:
             _discard(made, path)
             raise
@@ -280,6 +298,7 @@ class LibraryStorage:
                               if not (name in stored and is_copy_of(stored[name], info))
                               and name not in too_large and name not in unreadable),
             "only_there": _total(copy.size for name, copy in stored.items() if name not in present),
+            "keep_here_gb": setting.get("keep_here_gb"), "no_room": self._sync.no_room,
             "too_large": len(too_large), "unreadable": len(unreadable)}
 
 

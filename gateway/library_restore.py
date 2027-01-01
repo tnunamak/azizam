@@ -2,8 +2,9 @@
 
     python -m gateway.library_restore --address https://s3.example.com --bucket azizam --folder library
 
-It asks for the two keys (or reads AZIZAM_STORAGE_ACCESS_KEY and AZIZAM_STORAGE_SECRET_KEY), connects the storage, and
-brings every file and its record back. It changes nothing on the storage, and it can be stopped and run again. A file that is
+It asks for the two keys (or reads AZIZAM_STORAGE_ACCESS_KEY and AZIZAM_STORAGE_SECRET_KEY), connects the storage, puts every
+record back, and looks that every file is there. The files open from the storage; with ``--everything-here`` they are all
+brought back to this computer at once. It changes nothing on the storage, and it can be stopped and run again. A file that is
 here under the same name with other content is kept beside it as ``before-restore-…``: left in place, the copier would take
 it for the newer one and replace the copy on the storage. The gateway must be stopped meanwhile.
 
@@ -40,14 +41,14 @@ class RestoreRefused(Exception):
 @dataclass(frozen=True)
 class Restored:
     listed: int         # files the storage lists
-    here: int           # of those, now on this computer
+    back: int           # of those, in the Library again: on this computer, or ready on the storage
     given: int          # of those, handed to the person named with --give-to
     failed: dict[str, str]      # name of a file that did not come back: why
     damaged: int        # entries of the list that cannot be read
 
 
 def restore(storage: LibraryStorage, body: dict[str, str], *, admin_path: Path, give_to: str | None = None,
-            say: Callable[[str], None] = lambda _text: None) -> Restored:
+            everything_here: bool = False, say: Callable[[str], None] = lambda _text: None) -> Restored:
     people = {str(user["id"]): user for user in admin_store.list_users(path=admin_path)}
     person = None
     if give_to is not None:
@@ -95,12 +96,13 @@ def restore(storage: LibraryStorage, body: dict[str, str], *, admin_path: Path, 
         files.copies.adopt(library_id, [{key: row[key] for key in MANIFEST_FIELDS} for row in rows])
 
     storage.connect(place, keys, actor=AdminContext(subject="library_restore", actor_kind="system"), expected_revision=None,
-                    take_over=take_over)
+                    take_over=take_over, keep_everything=everything_here)
     failed: dict[str, str] = {}
     for at, row in enumerate(rows, start=1):
         try:
-            files.bring(row["name"])
-            if not (files.folder / row["name"]).exists():
+            if everything_here:
+                files.bring(row["name"])
+            if not files.ready(row["name"]):
                 failed[row["name"]] = "It was deleted on this installation before."
         except FileAway as exc:
             failed[row["name"]] = exc.message
@@ -164,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bucket", required=True)
     parser.add_argument("--folder", default="")
     parser.add_argument("--region", default="")
+    parser.add_argument("--everything-here", action="store_true", help="bring every file back to this computer now, and keep it here")
     parser.add_argument("--give-to", metavar="EMAIL", help="the person who gets the files of people with no account here")
     args = parser.parse_args(argv)
     body = {"address": args.address, "bucket": args.bucket, "folder": args.folder, "region": args.region,
@@ -179,12 +182,12 @@ def main(argv: list[str] | None = None) -> int:
             except BlockingIOError:
                 raise RestoreRefused("The gateway is running. Stop it, then run this again.") from None
             done = restore(proxy.LIBRARY_STORAGE, body, admin_path=admin_path, give_to=args.give_to,
-                           say=lambda text: print(text, flush=True))
+                           everything_here=args.everything_here, say=lambda text: print(text, flush=True))
     except (RestoreRefused, StorageRefused, StoreError) as exc:
         print(getattr(exc, "message", str(exc)), file=sys.stderr)
         _say_set_aside(proxy.LIBRARY_STORAGE.files.folder)
         return 1
-    print(f"{done.here} of {done.listed} files are on this computer again. The storage is connected.")
+    print(f"{done.back} of {done.listed} files are in the Library again. The storage is connected.")
     if args.give_to:
         print(f"{done.given} of them now belong to {args.give_to}.")
     _say_set_aside(proxy.LIBRARY_STORAGE.files.folder)

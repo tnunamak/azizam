@@ -79,7 +79,8 @@ def test_the_owner_connects_a_storage_and_sees_the_files_arrive(gateway, library
     one, none = {"files": 1, "bytes": path.stat().st_size}, {"files": 0, "bytes": 0}
     shown = connected.json()["storage"]
     assert shown == {"address": library.endpoint, "bucket": library.bucket, "folder": "library", "region": "", "state": "ok",
-                     "message": None, "since": None, "copied": none, "to_copy": one, "only_there": none, "too_large": 0,
+                     "message": None, "since": None, "copied": none, "to_copy": one, "only_there": none,
+                     "keep_here_gb": 10, "no_room": False, "too_large": 0,
                      "unreadable": 0}
     copy_all()
     shown = owner.get(PATH).json()["storage"]
@@ -106,14 +107,15 @@ def test_the_keys_are_stored_as_secrets_and_never_shown(gateway, library):  # no
 def test_only_the_owner_may_see_or_change_it(gateway, library):  # noqa: F811
     _, _, _, admin = owner_and_admin(gateway)
     headers = {**csrf_for(admin), "If-Match": "0"}
-    answers = [admin.get(PATH), admin.put(PATH, headers=headers, json=body(library)), admin.delete(PATH, headers=headers)]
-    assert [answer.status_code for answer in answers] == [403, 403, 403]
+    answers = [admin.get(PATH), admin.put(PATH, headers=headers, json=body(library)), admin.delete(PATH, headers=headers),
+               admin.patch(PATH, headers=headers, json={"keep_here_gb": 1})]
+    assert [answer.status_code for answer in answers] == [403] * 4
     assert not library.requests
 
 
 @pytest.mark.parametrize(("method", "module", "moment"), [
     ("PUT", secret_store, "put_provider_secret"), ("PUT", admin_store, "put_operator_setting_with_audit"),
-    ("DELETE", admin_store, "put_operator_setting_with_audit")])
+    ("PATCH", admin_store, "put_operator_setting_with_audit"), ("DELETE", admin_store, "put_operator_setting_with_audit")])
 def test_nothing_changes_when_the_owner_signs_out_everywhere_first(gateway, library, monkeypatch, method, module, moment):  # noqa: F811
     owner, owner_id, *_ = owner_and_admin(gateway)
     assert connect(owner, library).status_code == 200
@@ -127,7 +129,7 @@ def test_nothing_changes_when_the_owner_signs_out_everywhere_first(gateway, libr
     revision = owner.get(PATH).json()["revision"]
     monkeypatch.setattr(module, moment, sign_out_first)
     refused = owner.request(method, PATH, headers={**csrf_for(owner), "If-Match": f'"{revision}"'},
-                            json=body(library) if method == "PUT" else None)
+                            json={"PUT": body(library), "PATCH": {"keep_here_gb": 1}}.get(method))
 
     assert ended and refused.status_code == 401, refused.text
     assert (gateway.rows("SELECT * FROM operator_settings"), gateway.rows("SELECT * FROM provider_secrets")) == before
@@ -260,6 +262,66 @@ def test_disconnecting_removes_nothing_and_the_same_place_needs_no_second_copy(g
     assert connect(owner, library).json()["storage"]["copied"]["files"] == 1
 
 
+def change(owner, **told):
+    revision = owner.get(PATH).json()["revision"]
+    return owner.patch(PATH, headers={**csrf_for(owner), "If-Match": f'"{revision}"'}, json=told)
+
+
+def test_the_owner_says_how_much_stays_here(gateway, library, monkeypatch):  # noqa: F811
+    import proxy
+
+    owner, *_ = owner_and_admin(gateway)
+    assert change(owner, keep_here_gb=1).json()["error"]["code"] == "library_storage_not_connected"
+    assert connect(owner, library).json()["storage"]["keep_here_gb"] == library_storage.KEEP_HERE_GB
+    path, secrets = add(flac(), ".flac"), gateway.rows("SELECT * FROM provider_secrets")
+    for wrong in ({}, {"keep_here_gb": 0}, {"keep_here_gb": 1.5}, {"keep_here_gb": True}, {"keep_here_gb": 1, "bucket": "x"}):
+        assert change(owner, **wrong).status_code == 400
+    monkeypatch.setattr(library_storage, "GB", 1)       # so that one small song is too much
+    monkeypatch.setattr(library_sync, "UNUSED_S", -60)
+    assert change(owner, keep_here_gb=5).json()["storage"]["keep_here_gb"] == 5
+    assert gateway.rows("SELECT * FROM provider_secrets") == secrets
+    copy_all()
+    shown = owner.get(PATH).json()
+    assert not path.exists() and shown["storage"]["only_there"]["files"] == 1 and shown["here"]["files"] == 0
+    assert connect(owner, library).json()["storage"]["keep_here_gb"] == 5       # new keys change nothing else
+
+    headers = {**csrf_for(owner), "If-Match": f'"{owner.get(PATH).json()["revision"]}"'}
+    assert owner.delete(PATH, headers=headers).json()["error"]["code"] == "library_storage_files_there"
+    assert change(owner, keep_here_gb=None).json()["storage"]["keep_here_gb"] is None
+    copy_all()
+    headers["If-Match"] = f'"{owner.get(PATH).json()["revision"]}"'
+    assert path.exists() and owner.delete(PATH, headers=headers).json()["storage"] is None
+    assert proxy.LIBRARY_FILES.connected is None
+
+
+@pytest.mark.parametrize("leaving", ["disconnect", "connect elsewhere"])
+def test_no_file_goes_while_the_connection_changes(gateway, library, monkeypatch, leaving):  # noqa: F811
+    """The copier read the copy back, and wants to free the file just after the change counted the files here."""
+    import proxy
+
+    owner, *_ = owner_and_admin(gateway)
+    connect(owner, library)
+    path, files = add(flac(), ".flac"), proxy.LIBRARY_FILES
+    copy_all()
+    copy, info, now, freed = files.stored(path.name), path.stat(), files.connected, []
+    copier = threading.Thread(target=lambda: freed.append(files.free(now, copy, info, unused_since=float("inf"))))
+    save = library_storage.LibraryStorage._save
+
+    def late(*args, **kw):
+        copier.start()
+        copier.join(0.3)
+        return save(*args, **kw)
+
+    monkeypatch.setattr(library_storage.LibraryStorage, "_save", late)
+    if leaving == "disconnect":
+        headers = {**csrf_for(owner), "If-Match": f'"{owner.get(PATH).json()["revision"]}"'}
+        assert owner.delete(PATH, headers=headers).status_code == 200
+    else:
+        assert connect(owner, library, folder="other").status_code == 200
+    copier.join(10)
+    assert freed == [False] and path.exists()
+
+
 def test_trouble_is_told_in_a_sentence(gateway, library, monkeypatch):  # noqa: F811
     import proxy
 
@@ -337,7 +399,7 @@ def test_a_library_comes_back_on_an_empty_installation(gateway, library, tmp_pat
     new = New(tmp_path, gateway.path)
     monkeypatch.setattr(new.storage, "_secret_for", lambda ref, origin: proxy.runtime_secrets.resolve(ref, origin=origin))
     email = next(user["email"] for user in admin_store.list_users(path=gateway.path) if user["id"] == owner_id)
-    done = library_restore.restore(new.storage, body(library), admin_path=gateway.path, give_to=email)
+    done = library_restore.restore(new.storage, body(library), admin_path=gateway.path, give_to=email, everything_here=True)
     assert done == library_restore.Restored(2, 2, 1, {}, 0)
     assert {name: (new.folder / name).read_bytes() for name in contents} == contents
     assert json.loads((new.folder / f"{song.stem}.meta.json").read_text()) == known
@@ -363,8 +425,46 @@ def test_a_restore_says_which_files_did_not_come_back(gateway, library, tmp_path
     library.lose("library/" + proxy.LIBRARY_FILES.stored(lost.name).key)
     new = New(tmp_path, gateway.path)
     new.storage._secret_for = lambda ref, origin: proxy.runtime_secrets.resolve(ref, origin=origin)
-    done = library_restore.restore(new.storage, body(library), admin_path=gateway.path)
-    assert (done.listed, done.here, list(done.failed)) == (2, 1, [lost.name]) and (new.folder / good.name).exists()
+    done = library_restore.restore(new.storage, body(library), admin_path=gateway.path, everything_here=True)
+    assert (done.listed, done.back, list(done.failed)) == (2, 1, [lost.name]) and (new.folder / good.name).exists()
+    new.copies.close()
+
+
+def test_a_new_computer_has_the_library_without_bringing_it_all(gateway, library, tmp_path):  # noqa: F811
+    owner, *_ = owner_and_admin(gateway)
+    lost, good, late = add(flac(b"1"), ".flac"), add(flac(b"2"), ".flac"), add(flac(b"3"), ".flac")
+    connect(owner, library)
+    copy_all()
+    import proxy
+
+    library.lose("library/" + proxy.LIBRARY_FILES.stored(lost.name).key)
+    new = New(tmp_path, gateway.path)
+    done = restored(new, gateway, library, everything_here=False)
+    assert (done.listed, done.back, list(done.failed)) == (3, 2, [lost.name]) and not (new.folder / good.name).exists()
+    new.files.bring(good.name)
+    assert (new.folder / good.name).read_bytes() == flac(b"2")
+    new.sync.run_once(new.files.connected)      # the cleaner of this installation looks at the others
+    assert (new.folder / late.name).exists()
+    new.copies.close()
+
+
+@pytest.mark.parametrize("reports", [True, False])
+def test_a_restore_does_not_call_a_damaged_copy_restored(gateway, library, tmp_path, reports):  # noqa: F811
+    """Its size is right, so only its bytes can tell: by the storage's own checksum, or by reading them."""
+    library.checks_bytes = reports
+    owner, *_ = owner_and_admin(gateway)
+    song, good = add(flac(b"1"), ".flac"), add(flac(b"2"), ".flac")
+    connect(owner, library)
+    copy_all()
+    import proxy
+
+    other = tmp_path / "other"
+    other.write_bytes(flac(b"~"))
+    proxy.LIBRARY_FILES.connected.store.put(proxy.LIBRARY_FILES.stored(song.name).key, other, size=other.stat().st_size,
+                                            sha256=hashlib.sha256(flac(b"~")).hexdigest())
+    new = New(tmp_path, gateway.path)
+    done = restored(new, gateway, library, everything_here=False)
+    assert (done.listed, done.back, list(done.failed)) == (2, 1, [song.name]) and not (new.folder / good.name).exists()
     new.copies.close()
 
 
@@ -372,7 +472,7 @@ def restored(new, gateway, library, **more):  # noqa: F811
     import proxy
 
     new.storage._secret_for = lambda ref, origin: proxy.runtime_secrets.resolve(ref, origin=origin)
-    return library_restore.restore(new.storage, body(library), admin_path=gateway.path, **more)
+    return library_restore.restore(new.storage, body(library), admin_path=gateway.path, **{"everything_here": True, **more})
 
 
 @pytest.mark.parametrize("found", ["nothing", "no list", "another list"])
@@ -432,7 +532,7 @@ def test_a_damaged_record_here_does_not_stop_a_restore(gateway, library, tmp_pat
     email = admin_store.list_users(path=gateway.path)[0]["email"]
     for damaged in ('{"owner_key_hashes": 5}', '{"owner_key_hashes": "x"}'):
         record.write_text(damaged)
-        assert restored(new, gateway, library, give_to=email).here == 1 and record.read_text() == damaged
+        assert restored(new, gateway, library, give_to=email).back == 1 and record.read_text() == damaged
     new.copies.close()
 
 
@@ -480,7 +580,7 @@ def test_a_list_that_is_behind_undoes_nothing_when_the_folder_is_lost(gateway, l
         path.unlink()
         record(path).unlink()
     monkeypatch.setattr(proxy.LIBRARY_SYNC, "_manifest", None)
-    done = library_restore.restore(proxy.LIBRARY_STORAGE, body(library), admin_path=gateway.path)
+    done = library_restore.restore(proxy.LIBRARY_STORAGE, body(library), admin_path=gateway.path, everything_here=True)
     assert list(done.failed) == [deleted.name] and changed.read_bytes() == flac(b"the newer version")
     copy_all()
     assert proxy.LIBRARY_FILES.stored(changed.name) and proxy.LIBRARY_FILES.stored(same.name)

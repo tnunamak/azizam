@@ -11774,7 +11774,7 @@ no longer: - button "More clients"
     - paragraph: This computer
     - paragraph: 6 files, <size> <folder>
     - paragraph: Your own storage
-    - paragraph: Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.
+    - paragraph: Keep your Library on storage you choose, such as a NAS or a cloud bucket. This computer then keeps only the files you used last, so its disk does not fill up.
     - button "Connect"
   - paragraph
   - region "Media admission":
@@ -12033,7 +12033,7 @@ only on a phone: - heading "Where files are kept" [level=2]
 only on a phone: - paragraph: This computer
 only on a phone: - paragraph: 6 files, <size> <folder>
 only on a phone: - paragraph: Your own storage
-only on a phone: - paragraph: Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.
+only on a phone: - paragraph: Keep your Library on storage you choose, such as a NAS or a cloud bucket. This computer then keeps only the files you used last, so its disk does not fill up.
 only on a phone: - button "Connect"
 only on a phone: - paragraph
 only on a phone: - region "Media admission":
@@ -12215,7 +12215,7 @@ only on a phone: - heading "Where files are kept" [level=2]
 only on a phone: - paragraph: This computer
 only on a phone: - paragraph: 6 files, <size> <folder>
 only on a phone: - paragraph: Your own storage
-only on a phone: - paragraph: Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.
+only on a phone: - paragraph: Keep your Library on storage you choose, such as a NAS or a cloud bucket. This computer then keeps only the files you used last, so its disk does not fill up.
 only on a phone: - button "Connect"
 only on a phone: - paragraph
 only on a phone: - region "Media admission":
@@ -12692,7 +12692,7 @@ only on a phone: - heading "Where files are kept" [level=2]
 only on a phone: - paragraph: This computer
 only on a phone: - paragraph: 6 files, <size> <folder>
 only on a phone: - paragraph: Your own storage
-only on a phone: - paragraph: Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.
+only on a phone: - paragraph: Keep your Library on storage you choose, such as a NAS or a cloud bucket. This computer then keeps only the files you used last, so its disk does not fill up.
 only on a phone: - button "Connect"
 only on a phone: - paragraph
 only on a phone: - region "Media admission":
@@ -12719,7 +12719,7 @@ on a phone: cut: "Saved: Forever. Shorter periods delete usage and spend history
 ## /settings/ > Connect
 - dialog "Connect your storage":
   - heading "Connect your storage" [level=2]
-  - paragraph: Works with S3-compatible storage such as Garage, SeaweedFS, Backblaze B2, Cloudflare R2 and Amazon S3.
+  - paragraph: Works with S3-compatible storage such as Garage, SeaweedFS, Backblaze B2, Cloudflare R2 and Amazon S3. Older files will be only there, so make sure it has a backup.
   - text: Address
   - textbox "Address":
     - /placeholder: https://s3.example.com

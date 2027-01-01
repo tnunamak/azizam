@@ -1,8 +1,9 @@
 """Keeps the owner's storage in step with the media folder (docs/design/LIBRARY_STORAGE.md, 4.4 and 4.5).
 
 One background thread. Each pass sends what is new, proves it, removes the copies of deleted files, brings back what must
-be on this computer, and writes the manifest. Making things never waits for it: a new file is in the folder, and the
-next pass finds it there. When the storage fails, the pass ends and is tried again later; nothing here is lost by that.
+be on this computer, writes the manifest, and frees the files that were not used for longest. Making things never waits
+for it: a new file is in the folder, and the next pass finds it there. When the storage fails, the pass ends and is tried
+again later; nothing here is lost by that.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -20,14 +22,18 @@ from typing import Any
 
 from gateway import directory_index, log_scrub, prompt_metadata_migration
 from gateway.library_copies import LATE_S, Copy
-from gateway.library_files import Connected, FileAway, LibraryFiles, library_id
-from gateway.library_store import MAX_OBJECT_BYTES, LibraryStore, StoreError
+from gateway.library_files import FREE_BYTES_KEPT, Connected, FileAway, LibraryFiles, holds, library_id
+from gateway.library_store import MAX_OBJECT_BYTES, Nowhere, StoreError
 
 MANIFEST_FILE = "manifest.json"
 MANIFEST_EVERY_S = 300
 IDLE_S = 30
 FIRST_RETRY_S, LONGEST_RETRY_S = 15, 300
 DAMAGED_AGAIN_S = 3600
+UNUSED_S = 86400        # a file that somebody used in this time is not freed
+WORK_S = 60             # how long one pass brings files back, and how long it frees them, so that new files never wait long
+PASSING_BYTES = 10 ** 9     # how far files that are only back to be cleaned may go over the owner's limit
+PASSING_ROOM = MAX_OBJECT_BYTES + FREE_BYTES_KEPT     # the free space that they leave: the largest file still opens
 _BATCH = 50
 ALWAYS_HERE = ".safetensors"       # uploaded model files: an engine opens them by path
 
@@ -54,7 +60,7 @@ class Manifest:
     of: Connected
     text: str
     keys: frozenset[str]
-    sidecars: dict[str, dict[str, Any]]     # by key: other bytes under the same name can be another person's
+    sidecars: dict[str, dict[str, Any]]     # by key: a file that was deleted and made again can be another person's
     at: float
 
 
@@ -67,6 +73,8 @@ class LibrarySync:
         self._damaged: dict[str, tuple[int, int, float]] = {}      # size, time and when it was last tried
         self.trouble: Trouble | None = None
         self._not_back: dict[str, float] = {}       # a file that could not be brought back: when to try again
+        self._not_freed: dict[str, float] = {}      # the same for a file whose stored copy was not whole
+        self.no_room = False        # the disk here is too full to bring back what should be here
         self.held = Held()
 
     # ---- the thread
@@ -135,6 +143,7 @@ class LibrarySync:
             self._remove(now, copy)
         self._bring_home(now)
         self._write_manifest(now)
+        self._free(now)
         if self._goes_on(now):
             self.trouble = None
 
@@ -211,7 +220,8 @@ class LibrarySync:
                 return
             # An earlier try may have arrived although its answer did not.
             if copy.last_sent_at is None or not self._arrived(now, copy):
-                copies.sent(copy.key)
+                if not copies.sent(copy.key):
+                    return      # deleted since
                 now.store.put(copy.key, path, sha256=copy.sha256, size=copy.size)
                 if not self._arrived(now, copy):
                     raise StoreError("wrong_bytes")
@@ -262,18 +272,89 @@ class LibrarySync:
     # ---- files that must be here
 
     def _bring_home(self, now: Connected) -> None:
-        present = {name for name, _ in library_files_in(self._files.folder)}
+        """Everything, when the owner keeps everything here too. Else only model files, and for a moment the files that an
+        older cleaner passed: the next pass cleans and copies those again. Only a little over the owner's limit at a time, or
+        they fill the disk before they can go again."""
+        until = time.monotonic() + WORK_S
+        self.no_room = False
+        present = {name: info.st_size for name, info in library_files_in(self._files.folder)}
+        size = sum(size for name, size in present.items() if not name.endswith(ALWAYS_HERE))
         for name, copy in self._files.copies.stored_names(now.library_id).items():
-            if name not in present and (name.endswith(ALWAYS_HERE) or copy.clean_version < prompt_metadata_migration.VERSION):
-                if not self._goes_on(now):
-                    return
-                if self._clock() < self._not_back.get(name, 0):
-                    continue
-                try:
-                    self._files.bring(name)     # an older cleaner passed it: the next pass cleans and copies it again
-                except FileAway as exc:
-                    self._not_back[name] = self._clock() + DAMAGED_AGAIN_S
-                    print(f"[library-storage] {name[:12]} could not be brought back: {exc.code}", flush=True)
+            stays = now.keep_here is None or name.endswith(ALWAYS_HERE)
+            if name in present or not (stays or copy.clean_version < prompt_metadata_migration.VERSION):
+                continue
+            if not self._goes_on(now) or time.monotonic() > until:
+                return
+            if self._clock() < self._not_back.get(name, 0):
+                continue
+            # Twice its size: the cleaner may write the file anew beside the old one.
+            if now.keep_here is not None and not stays and (
+                    size >= now.keep_here + PASSING_BYTES
+                    or shutil.disk_usage(self._files.folder).free < 2 * copy.size + PASSING_ROOM):
+                continue
+            try:
+                if stays:
+                    self._files.bring(name)
+                else:
+                    self._files.bring_unused(name)
+                    size += copy.size
+            except FileAway as exc:
+                if exc.code == "library_storage_unreachable":
+                    raise StoreError("unreachable") from exc       # that is not about this file
+                if exc.code == "library_no_room":
+                    self.no_room = True
+                    continue        # a smaller one may still fit
+                self._not_back[name] = self._clock() + DAMAGED_AGAIN_S
+                print(f"[library-storage] {name[:12]} could not be brought back: {exc.code}", flush=True)
+
+    # ---- files that need not be here
+
+    def _free(self, now: Connected) -> None:
+        """Remove the files that were not used for longest, until the rest is as small as the owner wants. From then on the
+        storage has the only copy, so the whole of it is read back first, and a new installation must be able to find it."""
+        if now.keep_here is None:
+            return
+        assert self._manifest is not None
+        until = time.monotonic() + WORK_S
+        here = {name: info for name, info in library_files_in(self._files.folder) if not name.endswith(ALWAYS_HERE)}
+        over = sum(info.st_size for info in here.values()) - now.keep_here
+        if over <= 0:
+            return
+        stored = self._files.copies.stored_names(now.library_id)
+        unused_since = self._clock() - UNUSED_S
+        used = {name: self._files.last_used(name, info) for name, info in here.items()}
+        for name in sorted(here, key=used.__getitem__):
+            if over <= 0 or used[name] >= unused_since or not self._goes_on(now) or time.monotonic() > until:
+                return
+            copy, info = stored.get(name), here[name]
+            if (copy is None or not is_copy_of(copy, info) or copy.key not in self._manifest.keys
+                    or self._clock() < self._not_freed.get(name, 0)):
+                continue
+            if not self._whole(now, copy):
+                self._repair(now, copy)
+            elif self._files.free(now, copy, info, unused_since=unused_since):
+                over -= info.st_size
+
+    def _whole(self, now: Connected, copy: Copy) -> bool:
+        try:
+            return now.store.fetch(copy.key, Nowhere(), size=copy.size) == copy.sha256
+        except StoreError as exc:
+            if exc.code in ("not_there", "wrong_bytes"):
+                return False
+            raise
+
+    def _repair(self, now: Connected, copy: Copy) -> None:
+        """The storage lost or damaged a copy, and the file is still here: send the same bytes again, to the same key. The
+        next try to free the file looks whether that helped."""
+        path = self._files.folder / copy.name
+        print(f"[library-storage] the copy of {copy.name[:12]} was not whole; it is sent again", flush=True)
+        self._not_freed[copy.name] = self._clock() + DAMAGED_AGAIN_S
+        try:
+            if (sha256_of(path) == copy.sha256 and library_id(now.store) == now.library_id
+                    and self._files.copies.sent(copy.key)):
+                now.store.put(copy.key, path, sha256=copy.sha256, size=copy.size)
+        except FileNotFoundError:
+            pass        # deleted since
 
     # ---- the manifest
 
@@ -360,17 +441,6 @@ def owners_of(record: Any) -> list[str] | None:
     return [*keys, *(f"user:{maker}" for maker in makers)]
 
 
-def holds(store: LibraryStore, copy: Copy, *, checks_bytes: bool) -> bool:
-    """Whether the storage holds exactly these bytes: by its own checksum when it can be trusted to check one, else by
-    reading them back."""
-    found = store.stat(copy.key)
-    if found is None or found.size != copy.size:
-        return False
-    if checks_bytes and found.sha256 is not None:
-        return found.sha256 == copy.sha256
-    return store.fetch(copy.key, _Nowhere(), size=copy.size) == copy.sha256
-
-
 def is_copy_of(copy: Copy, info: os.stat_result) -> bool:
     """Whether the row is about the bytes that are in the folder now, passed by today's cleaner."""
     return (copy.size, copy.modified_ns, copy.clean_version) == (info.st_size, info.st_mtime_ns, prompt_metadata_migration.VERSION)
@@ -407,8 +477,3 @@ def sidecar_in(folder: Path, name: str) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return found if owners_of(found) is not None else None
-
-
-class _Nowhere:
-    def write(self, chunk: bytes) -> int:
-        return len(chunk)

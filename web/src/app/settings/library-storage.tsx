@@ -18,12 +18,20 @@ import {
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { adminFetch } from "@/lib/api";
 import {
   CONNECT_DESCRIPTION,
   CONNECT_HELPER,
   DISCONNECT_QUESTION,
   EMPTY_FORM,
+  KEEP_EVERYTHING,
   LIBRARY_STORAGE_PATH,
   connectBody,
   copyProgressPercent,
@@ -31,6 +39,8 @@ import {
   formFromStorage,
   formReady,
   hasWorkLeft,
+  keepHereChoices,
+  keepHereLabel,
   onlyThereSentence,
   pollIntervalMs,
   refusalSentence,
@@ -119,10 +129,26 @@ export function LibraryStorageSection() {
     },
   });
 
+  const keepHere = useMutation({
+    mutationFn: (choice: string) =>
+      adminFetch<LibraryStorageView>(LIBRARY_STORAGE_PATH, {
+        method: "PATCH",
+        body: {
+          keep_here_gb: choice === KEEP_EVERYTHING ? null : Number(choice),
+        },
+        headers: { "If-Match": data?.revision ?? "" },
+      }),
+    onSuccess: (view) => {
+      queryClient.setQueryData(libraryStorageKey, view);
+      setAnnouncement("Saved.");
+      toast.success("Saved.");
+    },
+  });
+
   if (!owner) return null;
 
   const storage = data?.storage ?? null;
-  const onlyThere = storage ? onlyThereSentence(storage.only_there.files) : null;
+  const onlyThere = storage ? onlyThereSentence(storage) : null;
   const tooLarge = storage ? tooLargeSentence(storage.too_large) : null;
   const unreadable = storage ? unreadableSentence(storage.unreadable) : null;
   const since =
@@ -167,7 +193,42 @@ export function LibraryStorageSection() {
                     </Fragment>
                   ))}
                 </span>
+                {storage && storage.keep_here_gb !== null ? (
+                  <span className="block">
+                    Keeps the files you used last. The others open from your
+                    storage.
+                  </span>
+                ) : null}
+                {keepHere.isError ? (
+                  <span role="alert" className="text-destructive block">
+                    {refusalSentence(keepHere.error)}
+                  </span>
+                ) : null}
               </>
+            }
+            control={
+              storage ? (
+                <Select
+                  value={String(storage.keep_here_gb ?? KEEP_EVERYTHING)}
+                  disabled={keepHere.isPending}
+                  onValueChange={(choice) => keepHere.mutate(choice)}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-label="Keep on this computer"
+                    className="sm:min-w-32"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {keepHereChoices(storage.keep_here_gb).map((choice) => (
+                      <SelectItem key={choice} value={choice}>
+                        {keepHereLabel(choice)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : undefined
             }
           />
           {storage ? (
