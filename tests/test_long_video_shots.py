@@ -177,7 +177,7 @@ def test_one_picture_and_a_sentence_become_a_film_of_shots_with_hard_cuts(tmp_pa
         report = body["report"]
         assert (report["parts"], report["ready"], report["dropped_parts"]) == (5, 5, [])
         assert report["pictures"] == ["start.png"] + [f"shot-{number:03}-picture.png" for number in range(1, 5)]
-        assert report["ordered_seconds"] == 3.75 and report["length_seconds"] == 5 * FRAMES / FPS
+        assert report["ordered_seconds"] == 3.75 and report["length_seconds"] == round(5 * FRAMES / FPS, 2)
         folder = tmp_path / "work" / "jobs" / job_id
         assert json.loads((folder / "report.json").read_text())["pictures"] == report["pictures"]
         # The first shot is the master itself; every later picture is edited from the master, never from an edit.
