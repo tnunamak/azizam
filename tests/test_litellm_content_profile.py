@@ -275,13 +275,14 @@ def test_a_missing_query_engine_is_named_as_such(monkeypatch, caplog):
     class BinaryNotFoundError(Exception): ...
     async def check(_):
         raise BinaryNotFoundError('/private/path')
+    monkeypatch.setenv('AZIZAM_MANAGE_LITELLM', 'true')
     gate = content.ContentGate()
     monkeypatch.setattr(gate, 'generation', lambda _: (1,))
     monkeypatch.setattr(content, 'database_problem', check)
     with caplog.at_level('WARNING'):
-        assert asyncio.run(gate.check('fixture')) == 'database_helper_missing'
+        assert asyncio.run(gate.check('http://localhost:4011')) == 'database_helper_missing'
     assert [r.getMessage() for r in caplog.records] == ['litellm_content_state=database_helper_missing cause=BinaryNotFoundError']
-    assert content.PROBLEM_FIXES['database_helper_missing'] in str(gate.status('fixture'))
+    assert content.PROBLEM_FIXES['database_helper_missing'] in gate.status('http://localhost:4011')['detail']
 
 
 def test_restart_during_check_cannot_reuse_approval(monkeypatch):

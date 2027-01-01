@@ -158,10 +158,10 @@ class StartScriptGracefulStopTests(unittest.TestCase):
             (work / "proxy.py").write_text("import os\nprint(os.environ['PRISMA_HOME_DIR'], os.environ['PRISMA_NODEENV_CACHE_DIR'])\n")
             _write_python_wrapper(work / "bin" / "python3")
             _write_awk_wrapper(work / "bin" / "awk")
-            for tool in ("bash", "cat", "cut", "date", "dirname", "env", "grep", "kill", "ln", "mkdir", "mktemp", "mv", "ps", "rm", "sed",
-                         "sha256sum", "sleep", "test", "timeout", "touch", "tr", "chmod", "flock", "basename", "head", "tail", "cp", "id", "stat", "readlink"):
-                if (found := shutil.which(tool)) and not (work / "bin" / tool).exists():
-                    (work / "bin" / tool).symlink_to(found)
+            for folder in os.environ.get("PATH", "/usr/bin:/bin").split(":"):  # every tool but node
+                for tool in Path(folder).iterdir() if Path(folder).is_dir() else ():
+                    if tool.name != "node" and not os.path.lexists(work / "bin" / tool.name):
+                        (work / "bin" / tool.name).symlink_to(tool)
             log = work / "log.txt"
             env = {**{k: v for k, v in os.environ.items() if not k.startswith("PRISMA_")}, "FAKE_LOG": str(log),
                    "DATABASE_URL": "postgresql://fixture", "PATH": str(work / "bin")}  # no node on PATH, as under systemd
