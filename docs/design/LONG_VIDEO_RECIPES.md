@@ -14,7 +14,7 @@ engine side were measured per clip (October 2026, RTX 3090).
 | Still subject: portrait, animal, landscape, product | Loops on one picture: `still-minute` (LTX 2.5), or `still-minute-fine` (MiniMax H3) | Built. `still-minute` has made a 66-second film; the first run of the other is open. Only `still-minute` is offered unless you name the other |
 | One person who speaks or sings to a sound | The same loop, each clip moved by its own part of the sound: `voice-minute`, `voice-minute-fine` | Built, not offered unless you name them (`offered: false`). First run open; lips are the risk |
 | Movement: a walk, a ride, a camera that travels | None that works unattended today | Not built. One candidate, see below |
-| A film with cuts | Shots made separately from one master picture, then hard cuts | Not built. People report "watchable, not flawless", with retakes chosen by hand |
+| A film with cuts | Shots made separately from one master picture, then hard cuts: `film-with-cuts` | Built, not offered unless you name it (`offered: false`). No run on a graphics card yet; people report "watchable, not flawless", with retakes chosen by hand |
 
 ## Why a loop on one picture
 
@@ -58,8 +58,17 @@ Without `offer` in its config the service offers `still-minute` only. The others
 
 1. **Fit the picture** to the nearest size of the recipe (wide, upright or square), cropped in the middle. Doing it once, before
    the model, avoids that a model stretches the first picture and crops the last one.
-2. **Write the words.** A model that sees the picture describes it and gives one small movement per clip, each ending in the first
-   pose. Without such a model the recipe's own words serve.
+2. **Write the words.** A model that sees the picture first names its kind — person, animal, landscape, product or other — then
+   describes it and gives one small movement per clip. The recipe holds, per kind, the rules for good movements, what to leave
+   alone and spare movements (`words.kinds`, checked in `engines/long_video_words.py`): a landscape keeps moving with no pose
+   (water, mist, leaves, clouds), an animal breathes and turns its ears, eyes and head but takes no step and opens no mouth, a
+   product stays rigid with its shape unchanged while only light, a reflection, steam or a background out of focus moves, and a
+   person stays where they are with hair, cloth and hands left alone. Every movement that comes back is checked in code against
+   whole-word rules in the recipe data: one that names something to leave alone, a camera movement, a new thing or person, text
+   or somebody leaving is dropped and a spare of that kind takes its place, and so is a doubled one, so neighbours never repeat.
+   The person's wish wins over the kind where it can be done; a wish that would break the loop — somebody leaves, the camera
+   travels — is left out of the words and the job's report says so in one plain sentence. Without a seeing model, or when its
+   answer is broken or names no known kind, the recipe's own words serve and the film is still made.
 3. **With a sound:** cut it at its quietest places into parts that the model's frame grid allows (3 to 6 s for LTX 2.5, 5 to 7 s
    for H3), and transcribe each part once for the prompt.
 4. **Make each clip** as an ordinary gateway job. Clips are kept on disk; a restart continues.
@@ -97,9 +106,17 @@ Without `offer` in its config the service offers `still-minute` only. The others
      no usable try at all;
    - with a sound: the try with the fewest soft faults is used, and the report names it. If all tries have a hard fault, the
      job fails in plain words, keeps the good clips, and the same request goes on from there.
-7. **Join.** Neighbours overlap by 4 frames and are blended there; both rest on the picture. A clip's own sound is blended over the
-   same 4 frames, so sound and picture stay together, after each clip's loudness moved at most 6 dB towards the middle one. A given
-   sound is laid over the whole untouched, and the picture ends half a second after it. A clip without sound gets silence. More than
+7. **Join.** Neighbours overlap by 4 frames and are blended there; both rest on the picture. Without a given sound, that rest is
+   measured first (`engines/long_video_joins.py`): the frames at the end of one clip and the start of the next that are no farther
+   from the picture than a tenth of the clip's movement. The change from frame to frame says nothing here: on the first real film the
+   grain changed each frame by 0.3 levels and a slow movement by 0.5. Resting frames are then cut, at most twice `most_cut_frames` at
+   one join (12 for `still-minute`, 24 for `still-minute-fine`), and only while the frames that meet, and every pair the blend shows,
+   are no farther apart than `join_limit` times the usual step inside a clip; the movement itself is never cut into, and when that cannot
+   be shown nothing is cut. The number of clips is planned counting those cuts, so the ordered length is still reached, which can mean
+   a few clips more; those the length turns out not to need are left out at the end, a repeat or a faulty one first. The report of a job says at each join how long the rest was before and after. A clip's own sound is cut with its picture
+   and blended over the same 4 frames, so sound and picture stay together, after each clip's loudness moved at most 6 dB towards the
+   middle one. A given sound is laid over the whole untouched, nothing is cut there because its length must not change, and the picture
+   ends half a second after it. A clip without sound gets silence. More than
    12 clips are joined in groups first, without loss, so that memory does not grow with the length.
    An engine that is away, full or stopped says nothing about a clip: the service waits, up to six hours, and uses no try. Waiting
    behind other people's work does not count against a clip either. If Azizam itself restarts, the next one follows the same job.
@@ -183,16 +200,54 @@ Nobody but the makers of the tools has shown one moving take of more than 60 s o
 
 Until then a long walk is best shown as a film with cuts.
 
-## A film with cuts: what a recipe needs
+## A film with cuts
 
-1. A shot list from a language model: 5 to 10 s per shot, one action each, no more than three clips in a row without a cut.
-2. One picture per shot, each edited **from the master picture**, never from another edit: with one editor, clean results fell from
-   11 of 12 to 1 of 12 to none of 12 over three rounds of editing an edit.
-3. One clip per shot, checked as above but without the last-frame check; hard cuts; one sound bed under all.
+`film-with-cuts` is built and stays switched off (`offered: false`) until it has been tried on a graphics card. It
+takes one picture and a sentence. The present loop can only hold one pose; this chain can walk, turn, and tell a small
+story, because no shot has to come back to where it began.
 
-Missing: an editor with a free licence that keeps face, clothes and room over 5 to 12 pictures. Nobody has published such a test.
-Candidates: Qwen-Image-Edit-2511 (Apache-2.0, 20499083824 bytes, `11b5af5ac601821d73930c84846c9a158e67177356daf927ce1c8d10f3963829`) and
-FLUX.2 klein 4B (Apache-2.0). Twelve edits of one picture, measured for the face, settle it.
+1. **A shot list** from a model that sees the picture: 8 to 14 shots of 5 to 10 seconds, one action each, each with its
+   framing, what the picture of that shot shows, and what moves. Two shots more than the ordered length needs are
+   planned. The list is checked in code — the count, the lengths, and that leaving out the two spare shots still
+   reaches the ordered length. A broken list is asked for once more, with the problem named, and then the job ends in
+   plain words.
+2. **One picture per shot.** The first shot is the master picture itself. Every later picture is edited **from the
+   master picture**, never from another edit: with one editor, clean results fell from 11 of 12 to 1 of 12 to none of
+   12 over three rounds of editing an edit. The edit workflow is named in the recipe, as data, and so is the
+   picture-to-video workflow of the next step. A picture that is blank or cannot be read is made again with another
+   seed, up to the recipe's tries. Nothing here checks that the face and clothes survived the edit; no measure we have
+   can tell a close-up of the same person from a close-up of another. So the pictures of a job are kept, listed in
+   its `report.json`, and the recipe setting `stop_after_pictures` stops the job there — ended, with the pictures
+   named in its report — so a person can look at them before the long part runs. Turning the setting off and sending
+   the same request again makes the pictures again, because the recipe is part of what makes a request the same one.
+3. **One clip per shot**, starting on that shot's picture, with no end picture. The checks are the loop's checks
+   without the ones that compare the end with the picture, which a shot must not pass. Two limits differ: movement is
+   a hard fault, because a shot that does not move is the one thing this chain exists to avoid, and the farthest
+   moment may go much farther from the picture, because a person who walks leaves the framing on purpose. A bad clip
+   is made again with another seed, up to the recipe's tries. A shot with soft faults only keeps its best try, faults
+   named; a shot that stays bad is left out if the film still reaches the ordered length, and the report names it and
+   why. If too many shots are left out, the job ends in plain words and keeps the good shots.
+4. **Hard cuts**, one length exact to the frame: the kept frames of the shots that are in the film, no frame shared
+   and none blended. One quiet sound bed under the whole: each clip's own sound at an even loudness, as in a loop,
+   faded over a few frames at each cut so the bed does not click. A clip without sound gets silence. The file is
+   called ready only when it has exactly the expected frames and a sound of the same length.
+5. **A restart goes on where it stopped** and makes nothing twice: the plan, the pictures and the clips stay in the
+   job folder, and a repeated order is the same gateway job. Cancel works at every step. Pictures and clips leave
+   the Library as they do today, as soon as they are kept here; only the finished film stays there.
+
+What it rests on: one edit of a clean master kept the person in 11 of 12 tries in published tests, while edits of
+edits failed, and separate shots cannot hand an error on. The likeliest wrong assumption is that the edit keeps face
+and clothes over 8 to 14 different framings. Nobody has published that test, and no code settles it: the pictures of
+the first trial settle it, which is why they are kept and why the recipe can stop after them.
+
+The cheapest honest first trial on one card with 24 GB: one clear picture of one person, head and shoulders, in a
+room with something to walk to, and a sentence that asks for a walk and a small story. First run it with
+`stop_after_pictures` on: 11 shots are planned for 62 seconds, so 10 pictures are edited, a few minutes at the edit
+workflow's usual time. Look at every picture for the same face, hair, clothes and room, for hands, and for anybody
+new. If the pictures hold, run it whole: 11 clips of about seven seconds, at the measured time of the loop's clips
+scaled to their length, is roughly a quarter of an hour, and retakes add to that. In the film, look at the cuts, at
+whether each shot really moves instead of returning to its first pose, at the sound bed across the cuts, and at any
+shot the report says was left out.
 
 ## What the first run answered, and what is open
 
@@ -212,8 +267,11 @@ person, one judge who looked at stills across the whole film; it says nothing ye
 
 Open:
 
-1. Does the stop at every join disturb people? If so: movements that never quite end (wind, water, breathing), then an end picture
-   held less strongly (`last_frame_strength` 0.3 instead of 1; the published advice for more movement).
+1. Does the stop at every join still disturb people, now that the resting frames at a join are measured and cut as far as the
+   frames that meet allow (step 7 above), with the rest before and after in the report of each job? That has not been seen on a real
+   film yet: the first film made this way, looked at across its joins, settles whether the beat is gone, whether a join jumps, and
+   whether `most_cut_frames` and `join_limit` are set right. If a stop is still seen: movements that never quite end (wind, water,
+   breathing), then an end picture held less strongly (`last_frame_strength` 0.3 instead of 1; the published advice for more movement).
 2. Do 243 frames of H3 fit, and how long do they take?
 3. With a sound: do the lips follow with LTX 2.5? If not, InfiniteTalk.
 

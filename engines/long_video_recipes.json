@@ -8,7 +8,7 @@
       "sizes": [[960, 512], [512, 960], [704, 704]],
       "words": {
         "model": "vision",
-        "ask": "This picture is the first and the last frame of a short video clip. Describe it for a video model, and give {count} different small natural movements that all begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still, and hands stay where they are; nobody speaks; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "ask": "This picture is the first and the last frame of a short video clip. First name its kind: person, animal, landscape, product or other. Describe it for a video model, and give {count} different small natural movements for that kind. The wish of the person: {wish}\nRules by kind:\n{kinds}\nRules for every kind: the camera is fixed; nobody and nothing enters or leaves; no new thing or person; no text; loose hair, curtains and cloth stay still, and hands stay where they are, unless the wish asks for them by name; say what is there, never what is not; the wish wins over the kind's rules where it can be done without somebody leaving or the camera travelling; each movement is one sentence, and except in a landscape it ends with the return to the first pose.\nAnswer only with JSON: {\"kind\": \"...\", \"scene\": \"...\", \"moves\": [\"...\"]}",
         "no_wish": "none, choose what fits the picture",
         "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
         "moves": [
@@ -17,6 +17,214 @@
           "The subject looks a little to the side, then back to the first pose.",
           "Small movements run through the background, then the scene rests as at the start."
         ],
+        "kinds": {
+          "person": {
+            "rules": "Small movements of a person who stays where they are: breathing, a slight shift, a look to the side and back. Nobody speaks.",
+            "leave_alone": [
+              "hair",
+              "curtain",
+              "curtains",
+              "cloth",
+              "hand",
+              "hands",
+              "finger",
+              "fingers",
+              "mouth",
+              "lips",
+              "speak",
+              "speaks",
+              "talking"
+            ],
+            "spares": [
+              "The person breathes and shifts slightly, then returns to the first pose.",
+              "The person lifts the chest a little with one slow breath, then returns to the first pose.",
+              "The person looks a little to the side, then back to the first pose.",
+              "The shoulders settle a little, then the person rests as at the start."
+            ]
+          },
+          "animal": {
+            "rules": "Breathing, ears, eyes and a slow turn of the head and back. The animal stays where it is.",
+            "leave_alone": [
+              "step",
+              "steps",
+              "walk",
+              "walks",
+              "walking",
+              "paw",
+              "paws",
+              "mouth",
+              "jaw",
+              "teeth",
+              "tongue",
+              "bark",
+              "barks"
+            ],
+            "spares": [
+              "The chest rises and falls with a slow breath, then rests as at the start.",
+              "One ear turns a little towards a sound, then back to the first pose.",
+              "The eyes blink slowly and look a little to the side, then back to the first pose.",
+              "The head turns a little to the side and back to the first pose."
+            ]
+          },
+          "landscape": {
+            "rules": "Movement that never stops and has no pose: water running, mist drifting, leaves stirring, clouds sliding.",
+            "leave_alone": [
+              "rest",
+              "rests",
+              "resting",
+              "pause",
+              "pauses",
+              "still",
+              "pose",
+              "stop",
+              "stops",
+              "frozen",
+              "return",
+              "returns"
+            ],
+            "spares": [
+              "Water keeps running and catching the light.",
+              "Mist keeps drifting slowly through the scene.",
+              "Leaves keep stirring in a light wind.",
+              "Clouds keep sliding slowly across the sky."
+            ]
+          },
+          "product": {
+            "rules": "The thing stays rigid and its shape stays exactly as it is. Only light, a reflection, steam or a background out of focus may move.",
+            "leave_alone": [
+              "rotate",
+              "rotates",
+              "spin",
+              "spins",
+              "bend",
+              "bends",
+              "open",
+              "opens",
+              "close",
+              "closes",
+              "grow",
+              "grows",
+              "shrink",
+              "shrinks",
+              "shape",
+              "logo",
+              "label"
+            ],
+            "spares": [
+              "Light slides slowly across it and settles as at the start.",
+              "A reflection moves slowly over its surface and back.",
+              "Steam rises slowly and thins into the air.",
+              "The background out of focus shifts softly and rests as at the start."
+            ]
+          },
+          "other": {
+            "rules": "One small movement of what is there, beginning and ending in exactly this pose and framing.",
+            "leave_alone": [],
+            "spares": [
+              "The subject shifts slightly, then returns to the first pose.",
+              "Light moves a little over the scene, then rests as at the start.",
+              "Small movements run through the background, then the scene rests as at the start.",
+              "The subject settles a little, then returns to the first pose."
+            ]
+          }
+        },
+        "never": {
+          "camera": [
+            "camera moves",
+            "camera * moves",
+            "camera travels",
+            "camera * travels",
+            "camera pans",
+            "camera * pans",
+            "camera tilts",
+            "camera * tilts",
+            "camera follows",
+            "camera * follows",
+            "camera zooms",
+            "camera * zooms",
+            "zoom",
+            "zooms",
+            "pans across",
+            "pan across",
+            "dolly",
+            "tracking shot",
+            "handheld"
+          ],
+          "new": [
+            "enters",
+            "enter",
+            "entering",
+            "appears",
+            "appear",
+            "appearing",
+            "arrives",
+            "arrive",
+            "new person",
+            "another person",
+            "second person",
+            "new thing",
+            "new object",
+            "another animal",
+            "walks in",
+            "comes in",
+            "come in",
+            "steps in",
+            "new figure",
+            "stranger"
+          ],
+          "text": [
+            "text",
+            "letter",
+            "letters",
+            "lettering",
+            "writing",
+            "written",
+            "caption",
+            "captions",
+            "subtitle",
+            "subtitles",
+            "sign"
+          ],
+          "leaves": [
+            "leave",
+            "leaving",
+            "left the frame",
+            "exit",
+            "exits",
+            "exiting",
+            "depart",
+            "departs",
+            "walks away",
+            "walk away",
+            "walking away",
+            "runs away",
+            "run away",
+            "walks out",
+            "walk out",
+            "walks off",
+            "steps out",
+            "step out",
+            "out of frame",
+            "out of the frame",
+            "disappears",
+            "disappear",
+            "vanishes",
+            "vanish",
+            "she leaves",
+            "he leaves",
+            "person leaves",
+            "woman leaves",
+            "man leaves",
+            "dog leaves",
+            "animal leaves",
+            "subject leaves",
+            "it leaves"
+          ]
+        },
+        "wish_refused": {
+          "leaves": "Your wish asked for somebody to leave the picture, which would break the loop, so everybody stays where they are.",
+          "camera": "Your wish asked for the camera to move, which would break the loop, so the camera stays where it is."
+        },
         "prompt": "{scene} {move}\n\nAudio: quiet room tone that fits the place."
       },
       "clip": {
@@ -43,6 +251,8 @@
       "join": {
         "skip_frames": 4,
         "shared_frames": 4,
+        "most_cut_frames": 12,
+        "join_limit": 4,
         "even_sound_db": 6,
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
       }
@@ -56,7 +266,7 @@
       "sizes": [[960, 544], [544, 960], [736, 736]],
       "words": {
         "model": "vision",
-        "ask": "This picture is the first and the last frame of a short video clip. Describe it for a video model, and give {count} different small natural movements that all begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still, and hands stay where they are; nobody speaks; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "ask": "This picture is the first and the last frame of a short video clip. First name its kind: person, animal, landscape, product or other. Describe it for a video model, and give {count} different small natural movements for that kind. The wish of the person: {wish}\nRules by kind:\n{kinds}\nRules for every kind: the camera is fixed; nobody and nothing enters or leaves; no new thing or person; no text; loose hair, curtains and cloth stay still, and hands stay where they are, unless the wish asks for them by name; say what is there, never what is not; the wish wins over the kind's rules where it can be done without somebody leaving or the camera travelling; each movement is one sentence, and except in a landscape it ends with the return to the first pose.\nAnswer only with JSON: {\"kind\": \"...\", \"scene\": \"...\", \"moves\": [\"...\"]}",
         "no_wish": "none, choose what fits the picture",
         "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
         "moves": [
@@ -65,6 +275,214 @@
           "The subject looks a little to the side, then back to the first pose.",
           "Small movements run through the background, then the scene rests as at the start."
         ],
+        "kinds": {
+          "person": {
+            "rules": "Small movements of a person who stays where they are: breathing, a slight shift, a look to the side and back. Nobody speaks.",
+            "leave_alone": [
+              "hair",
+              "curtain",
+              "curtains",
+              "cloth",
+              "hand",
+              "hands",
+              "finger",
+              "fingers",
+              "mouth",
+              "lips",
+              "speak",
+              "speaks",
+              "talking"
+            ],
+            "spares": [
+              "The person breathes and shifts slightly, then returns to the first pose.",
+              "The person lifts the chest a little with one slow breath, then returns to the first pose.",
+              "The person looks a little to the side, then back to the first pose.",
+              "The shoulders settle a little, then the person rests as at the start."
+            ]
+          },
+          "animal": {
+            "rules": "Breathing, ears, eyes and a slow turn of the head and back. The animal stays where it is.",
+            "leave_alone": [
+              "step",
+              "steps",
+              "walk",
+              "walks",
+              "walking",
+              "paw",
+              "paws",
+              "mouth",
+              "jaw",
+              "teeth",
+              "tongue",
+              "bark",
+              "barks"
+            ],
+            "spares": [
+              "The chest rises and falls with a slow breath, then rests as at the start.",
+              "One ear turns a little towards a sound, then back to the first pose.",
+              "The eyes blink slowly and look a little to the side, then back to the first pose.",
+              "The head turns a little to the side and back to the first pose."
+            ]
+          },
+          "landscape": {
+            "rules": "Movement that never stops and has no pose: water running, mist drifting, leaves stirring, clouds sliding.",
+            "leave_alone": [
+              "rest",
+              "rests",
+              "resting",
+              "pause",
+              "pauses",
+              "still",
+              "pose",
+              "stop",
+              "stops",
+              "frozen",
+              "return",
+              "returns"
+            ],
+            "spares": [
+              "Water keeps running and catching the light.",
+              "Mist keeps drifting slowly through the scene.",
+              "Leaves keep stirring in a light wind.",
+              "Clouds keep sliding slowly across the sky."
+            ]
+          },
+          "product": {
+            "rules": "The thing stays rigid and its shape stays exactly as it is. Only light, a reflection, steam or a background out of focus may move.",
+            "leave_alone": [
+              "rotate",
+              "rotates",
+              "spin",
+              "spins",
+              "bend",
+              "bends",
+              "open",
+              "opens",
+              "close",
+              "closes",
+              "grow",
+              "grows",
+              "shrink",
+              "shrinks",
+              "shape",
+              "logo",
+              "label"
+            ],
+            "spares": [
+              "Light slides slowly across it and settles as at the start.",
+              "A reflection moves slowly over its surface and back.",
+              "Steam rises slowly and thins into the air.",
+              "The background out of focus shifts softly and rests as at the start."
+            ]
+          },
+          "other": {
+            "rules": "One small movement of what is there, beginning and ending in exactly this pose and framing.",
+            "leave_alone": [],
+            "spares": [
+              "The subject shifts slightly, then returns to the first pose.",
+              "Light moves a little over the scene, then rests as at the start.",
+              "Small movements run through the background, then the scene rests as at the start.",
+              "The subject settles a little, then returns to the first pose."
+            ]
+          }
+        },
+        "never": {
+          "camera": [
+            "camera moves",
+            "camera * moves",
+            "camera travels",
+            "camera * travels",
+            "camera pans",
+            "camera * pans",
+            "camera tilts",
+            "camera * tilts",
+            "camera follows",
+            "camera * follows",
+            "camera zooms",
+            "camera * zooms",
+            "zoom",
+            "zooms",
+            "pans across",
+            "pan across",
+            "dolly",
+            "tracking shot",
+            "handheld"
+          ],
+          "new": [
+            "enters",
+            "enter",
+            "entering",
+            "appears",
+            "appear",
+            "appearing",
+            "arrives",
+            "arrive",
+            "new person",
+            "another person",
+            "second person",
+            "new thing",
+            "new object",
+            "another animal",
+            "walks in",
+            "comes in",
+            "come in",
+            "steps in",
+            "new figure",
+            "stranger"
+          ],
+          "text": [
+            "text",
+            "letter",
+            "letters",
+            "lettering",
+            "writing",
+            "written",
+            "caption",
+            "captions",
+            "subtitle",
+            "subtitles",
+            "sign"
+          ],
+          "leaves": [
+            "leave",
+            "leaving",
+            "left the frame",
+            "exit",
+            "exits",
+            "exiting",
+            "depart",
+            "departs",
+            "walks away",
+            "walk away",
+            "walking away",
+            "runs away",
+            "run away",
+            "walks out",
+            "walk out",
+            "walks off",
+            "steps out",
+            "step out",
+            "out of frame",
+            "out of the frame",
+            "disappears",
+            "disappear",
+            "vanishes",
+            "vanish",
+            "she leaves",
+            "he leaves",
+            "person leaves",
+            "woman leaves",
+            "man leaves",
+            "dog leaves",
+            "animal leaves",
+            "subject leaves",
+            "it leaves"
+          ]
+        },
+        "wish_refused": {
+          "leaves": "Your wish asked for somebody to leave the picture, which would break the loop, so everybody stays where they are.",
+          "camera": "Your wish asked for the camera to move, which would break the loop, so the camera stays where it is."
+        },
         "prompt": "[Shot 1] {scene} {move}\n\nAudio: quiet room tone that fits the place."
       },
       "clip": {
@@ -90,6 +508,8 @@
       "join": {
         "shared_frames": 4,
         "even_sound_db": 6,
+        "most_cut_frames": 24,
+        "join_limit": 4,
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
       }
     },
@@ -185,6 +605,60 @@
       "bad_clip": {"tries": 4, "then": "best"},
       "join": {
         "shared_frames": 4,
+        "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
+      }
+    },
+    {
+      "id": "film-with-cuts",
+      "name": "Film with cuts, one minute",
+      "kind": "shots",
+      "offered": false,
+      "sound": "none",
+      "seconds": {"min": 40, "default": 62, "max": 90},
+      "sizes": [[960, 512], [512, 960], [704, 704]],
+      "shots": {
+        "model": "vision",
+        "ask": "This picture is the master picture of a short film with cuts. The same person, in the same clothes, in the same place, is in every shot; only the framing and the action change. The wish of the person: {wish}\nGive exactly {count} shots that together last about {total} seconds, so the film still reaches {seconds} seconds if two shots are left out. Each shot lasts {low} to {high} seconds and holds one action only. The first shot is this picture itself, unchanged: describe its framing and what it shows. Later shots may be closer, wider, or from another side, but nobody new enters, nothing is added or taken away, and the light stays the same. Say what is there, never what is not; no text.\nAnswer only with JSON: {\"shots\": [{\"seconds\": 7, \"framing\": \"a wide shot from the front\", \"picture\": \"what the first picture of the shot shows, in one sentence\", \"move\": \"the one action of the shot, in one sentence\"}]}",
+        "ask_again": "That list could not be used: {problem}. Answer again with only the JSON, exactly as asked.",
+        "edit_prompt": "Make a new picture of the same person, with the same face, hair, clothes and place, in the same light: {framing}. The picture shows: {picture} Keep everything else as it is in the given picture. No text.",
+        "clip_prompt": "{framing}. {move} The same person, clothes and place throughout; the camera holds this framing.\n\nAudio: a quiet sound bed that fits the place, the same under the whole film.",
+        "target_seconds": 7.5,
+        "extra_shots": 2,
+        "min_shots": 8,
+        "max_shots": 14,
+        "shot_seconds": [5, 10],
+        "picture": {
+          "workflow": "image.edit.qwen-image-2.1-edit",
+          "picture_input": "source_image",
+          "inputs": {"steps": 25, "reference_resolution": 1024}
+        },
+        "picture_min_spread": 4,
+        "stop_after_pictures": false
+      },
+      "clip": {
+        "workflow": "video.generate.ltx-2.5-i2v",
+        "fps": 24,
+        "frames": [121, 145, 169, 193, 217, 241],
+        "frames_field": "length",
+        "picture_inputs": ["image"],
+        "inputs": {"frame_rate": 24, "image_strength": 0.7}
+      },
+      "checks": [
+        {"measure": "start_distance", "max": 9, "hard": true, "says": "it does not start on the picture"},
+        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
+        {"measure": "movement", "min": 1.2, "hard": true, "says": "nothing moves"},
+        {"measure": "colour_drift", "max": 8, "says": "its colours change"},
+        {"measure": "farthest", "max": 60, "says": "it leaves the framing of the picture"},
+        {"measure": "largest_step", "max": 12, "says": "it jumps"},
+        {"measure": "flash", "max": 2, "says": "it flashes"},
+        {"measure": "light_drift", "max": 5, "says": "it gets lighter or darker"}
+      ],
+      "bad_clip": {"tries": 3, "then": "best"},
+      "join": {
+        "skip_frames": 4,
+        "shared_frames": 0,
+        "fade_frames": 4,
+        "even_sound_db": 6,
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
       }
     }

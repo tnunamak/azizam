@@ -67,6 +67,8 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import long_video_checks as checks  # noqa: E402 - a sibling file; this service is started by its path
+import long_video_joins as joins  # noqa: E402
+import long_video_words as word_rules  # noqa: E402
 
 LIMITS = {"max_upload_mb": 64, "max_queued": 4, "keep_s": 172800, "clip_timeout_s": 7200, "patience_s": 21600,
           "unwatched_s": 3600}
@@ -136,6 +138,9 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
         if ident in recipes:
             raise ValueError(f"recipe {ident!r}: id is used by more than one recipe")
         where, clip, join = f"recipe {ident!r}", recipe["clip"], recipe["join"]
+        kind = recipe.get("kind", "loop")
+        if kind not in ("loop", "shots"):
+            raise ValueError(f"{where}: kind is loop or shots")
         fps = clip.get("fps")
         if not _finite_number(fps) or fps <= 0:
             raise ValueError(f"{where}: clip.fps must be a positive finite number")
@@ -150,6 +155,14 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
         even = join.get("even_sound_db", 0)
         if not _finite_number(even) or even < 0:
             raise ValueError(f"{where}: join.even_sound_db must be a finite number, zero or more")
+        # Cutting the rest at a join is opt-in data: both numbers, or neither, and without them joins are as they were.
+        most_cut, join_limit = join.get("most_cut_frames"), join.get("join_limit")
+        if (most_cut is None) != (join_limit is None):
+            raise ValueError(f"{where}: join.most_cut_frames and join.join_limit go together")
+        if most_cut is not None and (not _whole_number(most_cut) or most_cut < 0):
+            raise ValueError(f"{where}: join.most_cut_frames must be a whole number, zero or more")
+        if join_limit is not None and (not _finite_number(join_limit) or join_limit <= 0):
+            raise ValueError(f"{where}: join.join_limit must be a positive finite number")
         seconds = recipe["seconds"]
         if "min" in seconds:
             low = seconds["min"]
@@ -160,14 +173,17 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: sound is none, optional or required")
         if recipe["sound"] != "none" and not clip.get("sound_input"):
             raise ValueError(f"{where}: a recipe that takes a sound names the clip's sound_input")
-        if not recipe["sizes"] or not frames or min(frames) - skip <= 2 * join["shared_frames"]:
+        if (not recipe["sizes"] or not frames
+                or min(frames) - skip <= max(2 * join["shared_frames"], join["shared_frames"] + 4 * (most_cut or 0))):
             raise ValueError(f"{where}: needs sizes, and clips longer than their joins")
-        if join["shared_frames"] < 1:
+        if kind == "loop" and join["shared_frames"] < 1:
             raise ValueError(f"{where}: two clips share at least one frame, the picture itself")
-        if recipe["words"].get("hears") and "{words}" not in recipe["words"].get("said", ""):
-            raise ValueError(f"{where}: a recipe that hears the words says where they go")
-        if not recipe["words"]["moves"]:
-            raise ValueError(f"{where}: needs at least one move")
+        if kind == "loop":
+            wrong = word_rules.check_data(recipe["words"])
+            if wrong:
+                raise ValueError(f"{where}: {wrong}")
+            if recipe["words"].get("hears") and "{words}" not in recipe["words"].get("said", ""):
+                raise ValueError(f"{where}: a recipe that hears the words says where they go")
         for place, rule in enumerate(recipe["checks"]):
             if rule["measure"] not in checks.MEASURES and rule["measure"] != "words_heard":
                 raise ValueError(f"{where}: unknown measure {rule['measure']!r}")
@@ -182,6 +198,9 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: a clip made to one part of a sound cannot stand in for another part")
         if recipe["bad_clip"]["then"] not in ("reuse", "best", "fail"):
             raise ValueError(f"{where}: bad_clip.then is reuse, best or fail")
+        if kind == "shots":
+            import long_video_shots  # noqa: PLC0415 - the shots recipe is checked beside the maker that runs it
+            long_video_shots.check_recipe(recipe, where)
         recipes[ident] = recipe
     return recipes
 
@@ -467,16 +486,19 @@ class Maker:
                                        fps=self.fps, overlap=self.shared)
         else:
             wanted, longest = round(self.request["seconds"] * self.fps), lengths[-1]
-            count = max(1, -(-(wanted - self.shared) // (longest - self.shared)))
+            # Count what the joins may cut, so the ordered length is still reached when every join rests: that can
+            # mean one clip more, or more than one when the recipe allows cutting a lot at each join.
+            count = joins.clips_needed(wanted, longest, self.shared, int(self.recipe["join"].get("most_cut_frames") or 0))
             frames = [longest] * count
         chance = random.Random(self.request["seed"])
         scene, moves = self._words(len(frames))
+        note = word_rules.wish_note(self.recipe["words"], self.request["prompt"] or "")
         clips, start = [], 0
         for index, length in enumerate(frames):
             clips.append({"start": start, "kept": length, "frames": length + self.skip, "prompt": self.recipe["words"]["prompt"].format(
                 scene=scene, move=moves[index % len(moves)], said="{said}"), "seed": chance.randrange(2**32), "tries": [], "use": None})
             start += length - self.shared
-        plan = {"width": width, "height": height, "clips": clips}
+        plan = {"width": width, "height": height, "clips": clips, **({"words_note": note} if note else {})}
         write_json(self.folder / "plan.json", plan)
         return plan
 
@@ -501,22 +523,30 @@ class Maker:
         return tuple(min(self.recipe["sizes"], key=lambda size: abs(size[0] / size[1] - width / height)))
 
     def _words(self, count: int) -> tuple[str, list[str]]:
-        """The scene and one small move per clip: from a model that sees the picture, else the recipe's own words."""
-        words = self.recipe["words"]
-        scene, moves = words["scene"], list(words["moves"])
+        """The scene and one small move per clip.
+
+        From a model that sees the picture, checked by kind when the recipe holds kinds; else the recipe's own
+        words, as before. A wish that would break the loop is not put in the words; the caller notes that.
+        """
+        words, wish = self.recipe["words"], self.request["prompt"] or ""
+        scene, moves = words["scene"], list(dict.fromkeys(words["moves"]))
+        note = word_rules.wish_note(words, wish)
         if words.get("model"):
-            said = self.gateway.words(words["model"], words["ask"].replace("{count}", str(count)).replace(
-                "{wish}", self.request["prompt"] or words["no_wish"]), self.folder / "start.png")
-            try:
-                found = json.loads(said[said.index("{"):said.rindex("}") + 1])
-                proposed_scene, proposed_moves = found["scene"], found["moves"]
+            ask = words["ask"].replace("{count}", str(count)).replace("{wish}", wish or words["no_wish"])
+            if "{kinds}" in ask:
+                ask = ask.replace("{kinds}", word_rules.kinds_text(words))
+            answer = word_rules.read_answer(self.gateway.words(words["model"], ask, self.folder / "start.png"))
+            cleaned = word_rules.clean(words, answer, count, wish)
+            if cleaned:
+                return cleaned
+            if answer and "kinds" not in words:  # a recipe without kinds keeps the old answer shape
+                proposed_scene, proposed_moves = answer.get("scene"), answer.get("moves")
                 if (isinstance(proposed_scene, str) and proposed_scene.strip()
                         and isinstance(proposed_moves, list) and proposed_moves
                         and all(isinstance(move, str) and move.strip() for move in proposed_moves)):
-                    return " ".join(proposed_scene.split()), [" ".join(move.split()) for move in proposed_moves]
-            except (ValueError, KeyError, TypeError):
-                pass
-        return " ".join(part for part in (self.request["prompt"], scene) if part), moves
+                    return (" ".join(proposed_scene.split()),
+                            list(dict.fromkeys(" ".join(move.split()) for move in proposed_moves)))
+        return " ".join(part for part in (None if note else wish, scene) if part), moves
 
     # -- one clip
 
@@ -552,7 +582,9 @@ class Maker:
                 clip["use"] = target.name
             elif self._good(plan):  # some movements a model overdoes with every seed: the next try asks for one that worked
                 asked = [other["prompt"] for other in plan["clips"]]
-                clip["prompt"] = min((other["prompt"] for other in self._good(plan)), key=asked.count)
+                beside = {plan["clips"][at]["prompt"] for at in (index - 1, index + 1) if 0 <= at < len(plan["clips"])}
+                good = [other["prompt"] for other in self._good(plan)]
+                clip["prompt"] = min([one for one in good if one not in beside] or good, key=asked.count)
             write_json(self.folder / "plan.json", plan)
         return True
 
@@ -661,11 +693,25 @@ class Maker:
                 path.unlink(missing_ok=True)
 
     def _joined(self, plan: dict[str, Any]) -> Path:
-        clips, join, done = plan["clips"], self.recipe["join"], self.folder / "video.mp4"
+        join, done = self.recipe["join"], self.folder / "video.mp4"
         given = self.folder / "sound.wav"
+        # With a given sound the length must not change, so nothing is cut there, whatever the recipe says. Without
+        # one, a recipe may cut the rest at each join; a clip's own sound is cut with its picture, because the part
+        # below carries the same skip and frame count for both in ``_merge``.
+        cuts = [] if given.is_file() else self._cuts_to_length(plan)
+        clips = plan["clips"]
         # A given sound is all that is heard: the clips' own sound is not measured, and the groups below carry silence.
         gains = [None] * len(clips) if given.is_file() else self._gains(plan)
-        parts = [Part(self.folder / clip["use"], self.skip, clip["kept"], gain) for clip, gain in zip(clips, gains)]
+        parts = []
+        for index, (clip, gain) in enumerate(zip(clips, gains)):
+            before = cuts[index - 1].right if cuts and index else 0
+            after = cuts[index].left if index < len(cuts) else 0
+            parts.append(Part(self.folder / clip["use"], self.skip + before, clip["kept"] - before - after, gain))
+        if cuts:
+            plan["joins"] = [{"join": index + 1, "rest_before": cut.rest_before, "rest_after": cut.rest_after,
+                              "cut": [cut.left, cut.right], "meeting": round(cut.meeting, 3)}
+                             for index, cut in enumerate(cuts)]
+            write_json(self.folder / "plan.json", plan)
         level = 0
         while len(parts) > JOIN_AT_ONCE:  # lossless in between
             groups = [parts[at:at + JOIN_AT_ONCE] for at in range(0, len(parts), JOIN_AT_ONCE)]
@@ -682,6 +728,57 @@ class Maker:
             raise Failed(f"the joined video has {len(made)} frames and {sound:.2f} s of sound, not {frames} frames")
         partial.replace(done)
         return done
+
+    def _cuts_to_length(self, plan: dict[str, Any]) -> list[joins.Cut]:
+        """The cuts, after leaving out the clips the ordered length turned out not to need.
+
+        The plan counts the most every join may cut. When the joins rest less than that, whole clips are over, and
+        any may go, because each starts and ends on the picture: a repeat or one with faults first, else the last.
+        """
+        rests: dict[tuple[str, int], tuple[list[bytes], joins.Rest]] = {}
+        cuts = self._cuts(plan, rests)
+        if self.recipe["join"].get("most_cut_frames") is None:
+            return cuts
+        wanted = round(self.request["seconds"] * self.fps)
+        while (gone := joins.clip_to_leave_out(plan["clips"])) is not None:
+            fewer = {**plan, "clips": plan["clips"][:gone] + plan["clips"][gone + 1:]}
+            fewer_cuts = self._cuts(fewer, rests)
+            shown = sum(clip["kept"] for clip in fewer["clips"]) - self.shared * (len(fewer["clips"]) - 1)
+            if shown - sum(cut.left + cut.right for cut in fewer_cuts) < wanted:
+                break
+            plan["clips"], cuts = fewer["clips"], fewer_cuts
+        return cuts
+
+    def _cuts(self, plan: dict[str, Any], measured: dict[tuple[str, int], tuple[list[bytes], joins.Rest]]) -> list[joins.Cut]:
+        """The cut at each join, measured on the clips as kept; empty when the recipe does not cut rests.
+
+        A clip that cannot be measured here is not a reason to lose a video that would have joined as before: then
+        nothing is cut at any join, and the report carries no joins, as it did before rests were cut.
+        """
+        join, clips = self.recipe["join"], plan["clips"]
+        if join.get("most_cut_frames") is None or len(clips) < 2:
+            return []
+        try:
+            for clip in clips:
+                if (clip["use"], clip["kept"]) in measured:
+                    continue
+                seen = checks.Clip(self.folder / clip["use"], self.folder / "start.png", plan["width"],
+                                   plan["height"], self.config.ffmpeg, self.skip, pictures=self.pictures)
+                frames = seen.frames[:clip["kept"]]
+                # The picture the clips were made from; a join called without a plan has none on disk, and then the
+                # clip's first kept frame, which rests on that picture, stands in for it.
+                picture = seen.picture if (self.folder / "start.png").is_file() else frames[0]
+                measured[(clip["use"], clip["kept"])] = (frames, joins.measure_rest(frames, picture, float(join["join_limit"])))
+        except (checks.Unreadable, IndexError):
+            return []
+        cuts = []
+        for left, right in zip(clips, clips[1:]):
+            left_frames, left_rest = measured[(left["use"], left["kept"])]
+            right_frames, right_rest = measured[(right["use"], right["kept"])]
+            cuts.append(joins.choose_cut(left_frames, left_rest, right_frames,
+                                         right_rest, most_cut=int(join["most_cut_frames"]),
+                                         limit=float(join["join_limit"]), shared=self.shared))
+        return cuts
 
     def _remark(self) -> str:
         """What the file says about itself: a machine made it, and which parts show the same clip as another."""
@@ -727,11 +824,23 @@ class Maker:
         if not plan:
             return {}
         clips = plan["clips"]
-        return {"parts": len(clips), "ready": sum(clip["use"] is not None for clip in clips),
+        # The joins are named only when rests were measured and cut: a recipe without those settings, and a job with
+        # a given sound, reports as it did before.
+        return {**({"words_note": plan["words_note"]} if plan.get("words_note") else {}),
+                "parts": len(clips), "ready": sum(clip["use"] is not None for clip in clips),
                 "tries": sum(len(clip["tries"]) for clip in clips),
                 "repeated_parts": [i + 1 for i, clip in enumerate(clips) if clip.get("stand_in")],
                 "parts_with_faults": [{"part": i + 1, "faults": clip["with_faults"]} for i, clip in enumerate(clips)
-                                      if clip.get("with_faults")]}
+                                      if clip.get("with_faults")],
+                **({"joins": plan["joins"]} if plan.get("joins") else {})}
+
+
+def _maker(config: Config, job: Job, recipe: dict[str, Any], stop) -> Maker:
+    """The maker for a recipe's kind: a loop on one picture here, a film with cuts in ``long_video_shots``."""
+    if recipe.get("kind") == "shots":
+        import long_video_shots  # noqa: PLC0415 - loaded only for a shots recipe; it builds on Maker above
+        return long_video_shots.maker_class(sys.modules[__name__])(config, job, recipe, stop)
+    return Maker(config, job, recipe, stop)
 
 
 class Jobs:
@@ -842,7 +951,7 @@ class Jobs:
                     raise Unwatched(503, "unwatched", UNWATCHED)  # else hours of card time for nobody
 
             try:
-                Maker(self.config, job, self.config.recipes[job.recipe_id], stop).make()
+                _maker(self.config, job, self.config.recipes[job.recipe_id], stop).make()
             except Canceled:
                 if not job.canceled.is_set():
                     return  # the service stops: the folder says "working", so the next start goes on
@@ -996,7 +1105,7 @@ class Handler(BaseHTTPRequestHandler):
         if job is None or len(pieces) not in (1, 3):
             self._refuse(Refusal(404, "not_found", "Not found."))
         elif len(pieces) == 1:
-            report = Maker(jobs.config, job, jobs.config.recipes[job.recipe_id], lambda: None).report()
+            report = _maker(jobs.config, job, jobs.config.recipes[job.recipe_id], lambda: None).report()
             repeated = len(report.get("repeated_parts", []))
             remark = {}
             if job.state == "ready" and repeated:

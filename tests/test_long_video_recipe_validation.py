@@ -45,7 +45,7 @@ def load(tmp_path, *recipes):
 
 def test_the_shipped_recipes_still_load():
     recipes = service.load_recipes(service.RECIPES)
-    assert set(recipes) == {"still-minute", "still-minute-fine", "voice-minute", "voice-minute-fine"}
+    assert set(recipes) == {"still-minute", "still-minute-fine", "voice-minute", "voice-minute-fine", "film-with-cuts"}
 
 
 def nulled(place, key):

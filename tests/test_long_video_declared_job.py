@@ -176,6 +176,7 @@ def manifests() -> dict[str, dict]:
 
 
 RECIPES = service.load_recipes(service.RECIPES)
+LOOPS = [name for name, recipe in RECIPES.items() if recipe.get("kind", "loop") == "loop"]
 
 
 @pytest.mark.parametrize("name", RECIPES)
@@ -187,7 +188,7 @@ def test_a_shipped_recipe_orders_only_what_its_workflow_accepts(name):
     if clip.get("sound_input"):
         assert inputs[clip["sound_input"]]["accepts"] == ["audio/*"]
     assert not {key for key, spec in inputs.items() if spec.get("required")} - {"prompt", *clip["picture_inputs"], clip.get("sound_input")}
-    orders = [{**clip["inputs"], "width": width, "height": height, "frames": frames, "seed": 2**32 - 1}
+    orders = [{**clip["inputs"], "width": width, "height": height, clip.get("frames_field", "frames"): frames, "seed": 2**32 - 1}
               for width, height in recipe["sizes"] for frames in clip["frames"]]
     for order in orders:
         for key, value in order.items():
@@ -203,7 +204,7 @@ def test_a_shipped_recipe_orders_only_what_its_workflow_accepts(name):
     assert clip["fps"] == video["grid"]["fps"]
 
 
-@pytest.mark.parametrize("name", RECIPES)
+@pytest.mark.parametrize("name", LOOPS)
 def test_a_shipped_recipe_checks_both_ends_of_every_clip(name):
     recipe = RECIPES[name]
     rules = {rule["measure"]: rule for rule in recipe["checks"] if rule.get("hard")}
@@ -212,7 +213,16 @@ def test_a_shipped_recipe_checks_both_ends_of_every_clip(name):
     assert recipe["words"]["prompt"].format(scene="S", move="M", said="") and "{count}" in recipe["words"]["ask"] and "{wish}" in recipe["words"]["ask"]
 
 
-@pytest.mark.parametrize("name", RECIPES)
+def test_the_film_with_cuts_orders_pictures_that_its_edit_workflow_accepts():
+    picture = RECIPES["film-with-cuts"]["shots"]["picture"]
+    inputs = manifests()[picture["workflow"]]["inputs"]
+    assert inputs[picture["picture_input"]]["type"] == "asset"
+    assert not {key for key, spec in inputs.items() if spec.get("required")} - {"prompt", picture["picture_input"]}
+    for key, value in {**picture["inputs"], "seed": 2**32 - 1}.items():
+        assert inputs[key].get("minimum", value) <= value <= inputs[key].get("maximum", value), key
+
+
+@pytest.mark.parametrize("name", LOOPS)
 def test_a_shipped_recipe_asks_for_no_movement_of_hands_or_loose_things(name):
     """In the first film "her fingers tighten around the cup" became a thumbs-up, and a breeze blew a curtain through the picture."""
     words = RECIPES[name]["words"]
