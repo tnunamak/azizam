@@ -88,6 +88,8 @@ OWN_RACE = {
     ("POST", "/me/api/apps/{app_id}/trusted-addresses"): "a trusted address lets a device in with no key (tests/test_me_trusted_addresses.py races a sign-out)",
     ("PUT", "/admin/api/apps/{app_id}/signed-names"): "the secret a shared app signs people's names with",
     ("DELETE", "/admin/api/apps/{app_id}/signed-names"): "the secret a shared app signs people's names with",
+    ("PUT", "/admin/api/operator/library-storage"): "the keys of the Library's storage (tests/test_library_storage_api.py)",
+    ("DELETE", "/admin/api/operator/library-storage"): "the keys of the Library's storage (tests/test_library_storage_api.py)",
     ("PUT", "/admin/api/signin"): "the identity provider's issuer and client secret (tests/test_signin_settings_api.py)",
 }
 

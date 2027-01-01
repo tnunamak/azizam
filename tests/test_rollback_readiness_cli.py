@@ -147,10 +147,10 @@ CASES = [
     "missing", "text", "directory",
 ]
 TEXT_SHAPES = ["empty", "old-schema", "running", "retained-deleted", "missing"]
-# Four shapes run as a subprocess (READY and REFUSED, in JSON and in text); the decision and the printer are the
-# same functions for the rest, so those call main() in this process. Starting a process costs the import of the
+# Two shapes run as a subprocess (READY in text and REFUSED in JSON: both exit codes and both printers); the decision and
+# the printer are the same functions for the rest, so those call main() in this process. Starting a process costs the import of the
 # job reader each time, and every row used to pay it.
-AS_SUBPROCESS = {("empty", True), ("running", True), ("empty", False), ("running", False)}
+AS_SUBPROCESS = {("empty", False), ("running", True)}
 
 
 def run_cli_in_process(path, capsys, *args):

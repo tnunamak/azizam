@@ -29,7 +29,7 @@ from gateway.content_access import CreationRecord, JobRecord, Own, Viewer, decid
 from gateway.content_makers import job_receipt_ids as _job_receipt_ids
 from gateway.runtime_auth import RuntimeIdentity
 
-from gateway import asset_claims, asset_metadata, asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, request_history, retention, sqlite_startup
+from gateway import asset_claims, asset_metadata, asset_types, content_makers, directory_index, library_files, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, request_history, retention, sqlite_startup
 from gateway.admin_oidc import AdminSession
 from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
@@ -604,6 +604,9 @@ class StorageSnapshot:
     digests: frozenset[str]
     folder: Path | None = None
     identity: tuple[int, int] | None = None
+    # The digests that the owner's own storage holds. They are kept too, but they say nothing about the folder: an
+    # unmounted folder must still look empty.
+    elsewhere: frozenset[str] = frozenset()
 
 
 StorageSnapshotProvider = Callable[[], "StorageSnapshot | None"]
@@ -629,7 +632,8 @@ def create_storage_snapshot_provider(cache_dir: Path) -> StorageSnapshotProvider
         except OSError:
             return None
         digests = frozenset(digest for digest in map(directory_index.stored_digest, names) if digest is not None)
-        return StorageSnapshot(digests, cache_dir, (after.st_dev, after.st_ino))
+        elsewhere = frozenset(filter(None, map(directory_index.stored_digest, library_files.names(cache_dir, ()))))
+        return StorageSnapshot(digests, cache_dir, (after.st_dev, after.st_ino), elsewhere)
 
     return snapshot
 
@@ -709,7 +713,7 @@ def _is_stored(asset_id: str, storage: StorageSnapshot) -> bool:
     and the folder evidence counts use the same rule, so an id that cannot be checked is never removed
     and never counted.
     """
-    return not _is_checkable(asset_id) or _digest_of(asset_id) in storage.digests
+    return not _is_checkable(asset_id) or _digest_of(asset_id) in storage.digests or _digest_of(asset_id) in storage.elsewhere
 
 
 @dataclass(frozen=True)
@@ -863,7 +867,8 @@ class LibraryCatalog:
                 stem, suffix = os.path.splitext(name)
                 if stem == digest and _prefix_for_suffix(suffix.lower()) == kind and (directory / name).is_file():
                     return True
-        return False
+        away = library_files.stored_name(directory, digest)
+        return away is not None and _prefix_for_suffix(os.path.splitext(away)[1].lower()) == kind
 
     def scan(self, scope: _MediaScope | None = None) -> tuple[list[str], dict[str, asset_metadata.CatalogNote]]:
         directory = _resolve_path(self.directory)
@@ -872,6 +877,7 @@ class LibraryCatalog:
             if not directory.exists():
                 return [], {}
             names = os.listdir(directory)
+        names = library_files.names(directory, names)
         ids: set[str] = set()
         candidates: dict[str, asset_metadata.CatalogNote] = {}
         select = partial(_cache_candidate, scope) if scope is not None else None
@@ -897,7 +903,7 @@ class LibraryCatalog:
             digest, suffix = os.path.splitext(name)
             if _HEX_DIGEST.fullmatch(digest):
                 ident = f"{_prefix_for_suffix(suffix.lower())}_{digest}"
-                if ident not in ids and (directory / name).is_file():
+                if ident not in ids and library_files.kept(directory / name):
                     ids.add(ident)
         return sorted(ids), candidates
 
@@ -956,6 +962,9 @@ def conservative_asset_deleter(
                 except Exception:  # noqa: BLE001 - a copy elsewhere never keeps a Library item alive
                     logging.getLogger(__name__).warning("on_removed hook failed for %s", asset_id, exc_info=True)
             thumbnails.remove_thumbnail(source)
+            if library_files.kept(source):
+                library_files.let_go(source)
+                removed = True
             for path in (source, metadata_path_resolver(asset_id)):
                 if path is not None and path.exists():
                     path.unlink()
@@ -1494,7 +1503,7 @@ def _media_entries(
             asset_id, path, metadata, embedded, request_id, note = candidate
             if only is None and not _cache_in_library(asset_id, metadata, facts.get(request_id), scope, apps):
                 continue
-            if not path.exists():
+            if not library_files.kept(path):
                 continue
             granted.append(candidate)
             if request_id:
@@ -1593,7 +1602,8 @@ def _build_job_item(
     if makers and len(makers) == 1:
         user = admin_store.get_user(makers[0], path=admin_db_path)
         source = {**source, "label": str((user or {}).get("display_name") or (user or {}).get("email") or "Unknown maker"), "person_id": makers[0]}
-    available = _file_is_stored(path)
+    stored = library_files.stat(path)
+    available = stored is not None
     # A job that returned several files names each one (a song's parts); the name is what tells them apart here.
     part = str(asset.get("name") or "") if len(job.get("assets") or []) > 1 else ""
     title = _media_title(prompt, kind, created_at, source)
@@ -1610,7 +1620,7 @@ def _build_job_item(
         "media_type": media_type,
         "file_name": asset_types.download_file_name(
             (" - ".join(filter(None, (from_titled, part))) if part else _prompt_title(prompt)) or asset_types.kind_names(kind)["untitled"], path.suffix if path else "", media_type),
-        "size_bytes": int(path.stat().st_size) if path and path.exists() else None,
+        "size_bytes": stored.size if stored else None,
         "created_at": created_at,
         "file_modified_at": _file_modified_at(path) if created_at is None else None,
         "updated_at": job.get("updated_at") or created_at,
@@ -1651,6 +1661,13 @@ def _metadata_fields(path: Path | None) -> dict[str, str | None]:
     try:
         with path.open("rb") as handle:
             head = handle.read(4096)  # The decision reads the first bytes only.
+    except FileNotFoundError:
+        # Only on the owner's storage. Nothing is sent there before the metadata is removed from every media kind. For any
+        # other ending only the bytes say what was done.
+        if not media_metadata.media_kind(path.suffix):
+            return {"metadata_handling": None, "metadata_note": None}
+        handling = media_metadata.METADATA_REMOVED
+        return {"metadata_handling": handling, "metadata_note": media_metadata.METADATA_NOTES[handling]}
     except OSError:
         return {"metadata_handling": None, "metadata_note": None}
     handling = media_metadata.metadata_handling(head, path.suffix)
@@ -1675,6 +1692,9 @@ def _build_cache_item(
     given_name: str | None,
     receipt_opens: bool,
 ) -> dict[str, Any]:
+    stored = library_files.stat(path)
+    if stored is None:
+        raise FileNotFoundError(path)
     embedded = _embedded_provenance_cached(path, probe=probe)
     prompt = prompt_record.get("prompt_text") if prompt_record else None
     origin = _origin_of(metadata)
@@ -1695,10 +1715,10 @@ def _build_cache_item(
         "takes_text": origin.get("takes_text", True),
         "derived_title": derived_title,
         "source_assets": sources,
-        "size_bytes": int(path.stat().st_size),
+        "size_bytes": stored.size,
         "created_at": created_at,
         "file_modified_at": _file_modified_at(path) if created_at is None else None,
-        "updated_at": int(metadata.get("updated_at") or path.stat().st_mtime),
+        "updated_at": int(metadata.get("updated_at") or stored.modified_ns // 10 ** 9),
         "job_id": None,
         "request_id": request_id,
         "status": "available",
@@ -1763,12 +1783,12 @@ def _source_item(
     media_type = media_type_of(asset_id, path)
     kind = asset_types.kind_for_media_type(media_type)
     try:
-        size = int(path.stat().st_size) if path is not None else None
+        stored = library_files.stat(path)
     except OSError:
-        size = None
+        stored = None
     return {
         "asset_id": asset_id, "name": source.get("name") or "source", "media_type": media_type, "kind": kind,
-        **asset_types.file_words(media_type), "size_bytes": size,
+        **asset_types.file_words(media_type), "size_bytes": stored.size if stored else None,
     }
 
 
@@ -2200,12 +2220,9 @@ def _asset_created_at(
     return None
 
 
-def _file_is_stored(path: Path | None) -> bool:
-    return path is not None and path.is_file()
-
-
 def _file_modified_at(path: Path | None) -> int | None:
-    return int(path.stat().st_mtime) if path is not None and path.exists() else None
+    stored = library_files.stat(path)
+    return stored.modified_ns // 10 ** 9 if stored else None
 
 
 def _model_for_asset(asset: Mapping[str, Any], job: Mapping[str, Any], receipt: Mapping[str, Any] | None) -> str | None:
@@ -2646,7 +2663,7 @@ def _usage_summary(
             if hashes is not None and not (owners & hashes):
                 continue
             path = asset_path_resolver(asset_id)
-            if path is not None and path.exists():
+            if library_files.kept(path):
                 embedded = _embedded_provenance_cached(path, probe=True)
                 receipt = _receipt_for_embedded_cache_asset(embedded, receipts_path)
                 if receipt is not None and not _receipt_in_scope(receipt, media_scope):

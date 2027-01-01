@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import errno
-import stat
 from pathlib import Path
 from typing import Any, Callable, Mapping
+
+from gateway import library_files
 
 AssetPathResolver = Callable[[str], Path | None]
 
@@ -24,7 +25,7 @@ def project(job: Mapping[str, Any], resolver: AssetPathResolver | None) -> dict[
         asset_id = asset.get("asset_id") or asset.get("id")
         try:
             path = resolver(asset_id) if isinstance(asset_id, str) else None
-            available = path is not None and stat.S_ISREG(path.stat().st_mode)
+            available = library_files.kept(path)
             state = "available" if available else "missing"
         except OSError as exc:
             available = False

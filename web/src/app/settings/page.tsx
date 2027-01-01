@@ -20,6 +20,7 @@ import { RetentionLedgerPanel } from "@/components/product/retention-ledger";
 import { SessionsSection } from "./sessions";
 import { HouseholdPromptsSection } from "./household-prompts";
 import { MediaFolderSection } from "./media-folder";
+import { LibraryStorageSection } from "./library-storage";
 import { SignInSection } from "./sign-in/sign-in-section";
 import { ErrorState } from "@/components/product/error-state";
 import { OUTAGE_MESSAGE } from "@/lib/error-copy";
@@ -1369,6 +1370,7 @@ export default function SettingsPage() {
         <RetentionLedgerPanel id="retention-ledger" endpoint="/admin/api/settings/retention/ledger" />
         <ReceiptsSection />
         <MediaFolderSection />
+        <LibraryStorageSection />
         <MediaSection />
         <HostCommandsSection />
         <EngineFoldersSection />

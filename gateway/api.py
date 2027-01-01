@@ -57,6 +57,7 @@ from gateway.problem_report_tool import HOW_TO_REPORT
 from gateway.discovery import VALID_AUDIENCES
 from gateway.registry_snapshot import Provider as SnapshotProvider, snapshot_of
 from gateway.workflow_projections import SnapshotRegistry
+from gateway.public_failure import PublicFailure
 from gateway.workflow_closed import closed_reason
 from gateway.extension_catalog import (
     summarize_extensions,
@@ -149,6 +150,9 @@ def _record_body(kind: str, row: Mapping[str, Any],
 
 
 def _internal_error(audience: str, exc: BaseException) -> JSONResponse:
+    if isinstance(exc, PublicFailure):      # its words are made to be shown
+        return JSONResponse(exc.body(), status_code=exc.status_code,
+                            headers={"Retry-After": str(exc.retry_after)} if exc.retry_after else None)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content=_error_payload(

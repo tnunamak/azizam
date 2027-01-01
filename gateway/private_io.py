@@ -1,12 +1,14 @@
 """Create private content files and same-directory replacements."""
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import re
 import shutil
 import stat
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -108,41 +110,57 @@ def _stage(path: Path) -> tuple[int, Path]:
         os.close(fd)
 
 
-def atomic_write_bytes(path: Path | str, content: bytes) -> Path:
-    """Atomically replace ``path`` with bytes in a private same-directory file."""
-    path = Path(path)
-    fd, temporary = _stage(path)
+def sync_directory(path: Path | str) -> None:
+    """Make the names in a directory survive a power cut."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def staged(path: Path | str) -> Iterator[tuple[BinaryIO, Path]]:
+    """A private, locked temporary file beside ``path``. The caller renames it, or it is removed at the end."""
+    fd, temporary = _stage(Path(path))
     try:
         with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fchmod(handle.fileno(), 0o600)
-            os.replace(temporary, path)
-    except BaseException:
+            yield handle, temporary
+    finally:
         temporary.unlink(missing_ok=True)
-        raise
+
+
+def atomic_write_bytes(path: Path | str, content: bytes, *, durable: bool = False) -> Path:
+    """Atomically replace ``path`` with bytes in a private same-directory file. ``durable``: when this returns, the bytes
+    and the name survive a power cut."""
+    path = Path(path)
+    with staged(path) as (handle, temporary):
+        handle.write(content)
+        handle.flush()
+        if durable:
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    if durable:
+        sync_directory(path.parent)
     return path
 
 
-def atomic_write_text(path: Path | str, content: str, *, encoding: str = "utf-8") -> Path:
-    return atomic_write_bytes(path, content.encode(encoding))
+def atomic_write_text(path: Path | str, content: str, *, encoding: str = "utf-8", durable: bool = False) -> Path:
+    return atomic_write_bytes(path, content.encode(encoding), durable=durable)
 
 
-def atomic_copy_stream(source: BinaryIO, target: Path | str) -> Path:
+def atomic_copy_stream(source: BinaryIO, target: Path | str, *, durable: bool = False) -> Path:
     """Copy an open binary stream, from its start, into a private atomic replacement of ``target``."""
     target = Path(target)
-    fd, temporary = _stage(target)
-    target_file = os.fdopen(fd, "wb")
-    try:
-        with target_file:
-            source.seek(0)
-            shutil.copyfileobj(source, target_file)
-            target_file.flush()
-            os.fchmod(target_file.fileno(), 0o600)
-            os.replace(temporary, target)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
+    with staged(target) as (target_file, temporary):
+        source.seek(0)
+        shutil.copyfileobj(source, target_file)
+        target_file.flush()
+        if durable:
+            os.fsync(target_file.fileno())
+        os.replace(temporary, target)
+    if durable:
+        sync_directory(target.parent)
     return target
 
 

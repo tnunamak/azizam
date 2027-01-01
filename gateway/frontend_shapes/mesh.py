@@ -7,6 +7,7 @@ that ``mesh_api.mesh_profile_errors`` used to hold, now selected by the row's se
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import Mapping
 from typing import Any
@@ -180,7 +181,7 @@ class LocalAI3D(_OnePicture):
         ref = self.model_ref(view)
         if ref is None:
             return _wire.error_response(500, "The result is not one model", kind="api_error", code="result_shape")
-        data = base64.b64encode(self.read(view, ref, jobs, caller)).decode("ascii")
+        data = base64.b64encode(await asyncio.to_thread(self.read, view, ref, jobs, caller)).decode("ascii")
         return JSONResponse({"created": view.created_at_s, "data": [{"b64_json": data, "media_type": ref.media_type}]})
 
 
@@ -194,4 +195,4 @@ class RawGlb(_OnePicture):
         ref = self.model_ref(view)
         if ref is None:
             return _wire.error_response(500, "The result is not one model", kind="api_error", code="result_shape")
-        return Response(content=self.read(view, ref, jobs, caller), media_type=ref.media_type)
+        return Response(content=await asyncio.to_thread(self.read, view, ref, jobs, caller), media_type=ref.media_type)

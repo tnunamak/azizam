@@ -34,6 +34,7 @@ RISKY_PATHS = (
     (r"/host-commands$", "lets the gateway run commands", CHANGES),
     (r"/engine-folders$", "chooses the folders engines may run programs from", CHANGES),
     (r"/adapter-uploads$", "lets members put files in the engine's folder", CHANGES),
+    (r"/library-storage$", "chooses where copies of everybody's files go", CHANGES),
     (r"/trusted-addresses$", "lets a device in with no key", CHANGES),
     (r"/signed-names$", "makes the secret a shared app signs people's names with", {"PUT"}),
     (r"/extensions/enable$", "enables code that can read this computer", CHANGES),

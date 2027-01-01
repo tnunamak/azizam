@@ -470,6 +470,9 @@ NOT_CREDENTIAL_TABLES = {
     "media_library_erasure_fences", "media_volume_identity", "operator_settings_generations",
     # Dated retention descriptions and their source links hold no credential or authority.
     "retention_fact_destinations", "retention_fact_overrides", "retention_fact_references", "retention_fact_revisions",
+    # Copies of Library files on the owner's own storage: file names, object keys, digests and times, no access key
+    # (gateway/library_copies.py). Written by the copier and the Library's delete paths. A row grants nothing.
+    "library_copies",
     # Measurement job payloads contain experiment settings and reports, not credentials or authority.
     "measurements",
     # The resource-arbitration shadow ledger: operation refs, resource generations and kernel-versus-pool comparisons.

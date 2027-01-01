@@ -16,7 +16,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
-from gateway import asset_claims
+from gateway import asset_claims, library_files
 
 
 class CacheAssetPort:
@@ -51,15 +51,14 @@ class CacheAssetPort:
         return self._parse(asset_id)
 
     def exists(self, asset_id: str) -> bool:
-        path = self._path_for(asset_id)
-        return path is not None and path.exists()
+        return library_files.kept(self._path_for(asset_id))
 
     def size(self, asset_id: str) -> int | None:
-        path = self._path_for(asset_id)
         try:
-            return path.stat().st_size if path is not None else None
+            stored = library_files.stat(self._path_for(asset_id))
         except OSError:
             return None
+        return stored.size if stored is not None else None
 
     def may_read(self, asset_id: str, auth: Any) -> bool:
         return self._may_read(asset_id, auth)
@@ -104,6 +103,9 @@ class CacheAssetPort:
                 asset_claims.keep_only(metadata, owners)
                 self._write_metadata(asset_id, metadata)
                 return
-            for path in (self._path_for(asset_id), self._metadata_path(asset_id)):
+            source = self._path_for(asset_id)
+            if source is not None:
+                library_files.let_go(source)
+            for path in (source, self._metadata_path(asset_id)):
                 if path is not None:
                     path.unlink(missing_ok=True)

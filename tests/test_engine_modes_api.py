@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+import proxy
 from gateway import engine_modes, receipt_store
 from tests.support.fake_upstream import fake_upstreams  # noqa: F401 - fixture
 from tests.support.stems_engine import app_and_key, headers, separate, song_in_library, start_engine, submit, wait
@@ -148,7 +149,7 @@ def test_the_engine_takes_no_new_work_finishes_what_it_does_and_works_again_afte
         assert int(refused.headers["retry-after"]) > 0
         listed = _models(public, key)["stems-a"]["azizam_availability"]
         assert (listed["state"], listed["message"]) == ("unavailable", on["sentence"])
-        _until(lambda: _engine(client).get("work") == 1)
+        _until(lambda: _engine(client).get("work") == 1, lambda: (_engine(client), proxy._work_on("smell-box"), proxy.MODE_KEEPER._run_id))
 
         engine.state = "ready"
         assert wait(public, key, running.json())["status"] == "succeeded"
@@ -224,9 +225,9 @@ def _engine(client):
     return client.get(URL).json()["running"]["engines"][0]
 
 
-def _until(predicate):
+def _until(predicate, seen=lambda: None):
     for _ in range(200):
         if predicate():
             return
         time.sleep(0.05)
-    raise AssertionError("it never happened")
+    raise AssertionError(f"it never happened; last seen: {seen()}")

@@ -8,6 +8,7 @@ as pending. ``background_migration`` retries failures and replaced files.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import os
 import re
@@ -34,7 +35,7 @@ _ASSET_ID = re.compile(r"^(?:img|aud|vid)_([0-9a-f]{64})$")
 _DDL = """CREATE TABLE IF NOT EXISTS prompt_metadata_migration (
     path TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, version INTEGER NOT NULL
 )"""
-_VERSION = 2
+VERSION = 2     # of the cleaner; a file that passed an older one is cleaned again
 _ATTEMPTS_DDL = """CREATE TABLE IF NOT EXISTS prompt_metadata_migration_attempts (
     path TEXT PRIMARY KEY, attempted_at INTEGER NOT NULL
 )"""
@@ -128,6 +129,20 @@ def _strip_file(path: Path, before: os.stat_result) -> str | None:
             return _fingerprint(path.stat(follow_symlinks=False))
     finally:
         temp.unlink(missing_ok=True)
+
+
+def passed(state_path: Path, path: Path) -> bool:
+    """Whether the cleaner passed the file exactly as it is on the disk now. A kind that carries no metadata always passes."""
+    if media_metadata.media_kind(path.suffix) is None:
+        return True
+    try:
+        found = _fingerprint(path.stat(follow_symlinks=False))
+        with contextlib.closing(sqlite3.connect(state_path, timeout=30)) as db:
+            row = db.execute("SELECT fingerprint, version FROM prompt_metadata_migration WHERE path=?",
+                             (str(path.absolute()),)).fetchone()
+    except (OSError, sqlite3.OperationalError):
+        return False
+    return row == (found, VERSION)
 
 
 def purge_legacy_scratch(workdir: Path) -> MigrationResult:
@@ -244,7 +259,7 @@ def strip_cached_assets(
                 continue
             result.scanned += 1
             row = db.execute("SELECT fingerprint, version FROM prompt_metadata_migration WHERE path=?", (str(path.absolute()),)).fetchone()
-            if row == (_fingerprint(before), _VERSION):
+            if row == (_fingerprint(before), VERSION):
                 result.already_clean += 1
                 continue
             if (max_files is not None and processed >= max_files) or (stop_event is not None and stop_event.is_set()):
@@ -260,7 +275,7 @@ def strip_cached_assets(
                     result.pending += 1
                     result.errors[path.name] = "concurrent_change"
                     continue
-                db.execute("INSERT OR REPLACE INTO prompt_metadata_migration VALUES (?, ?, ?)", (str(path.absolute()), fingerprint, _VERSION))
+                db.execute("INSERT OR REPLACE INTO prompt_metadata_migration VALUES (?, ?, ?)", (str(path.absolute()), fingerprint, VERSION))
                 db.commit()
                 result.stripped += 1
             except FileNotFoundError:
