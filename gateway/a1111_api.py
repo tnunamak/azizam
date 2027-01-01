@@ -426,7 +426,7 @@ def register_a1111_routes(app: FastAPI, deps: A1111Deps, *, prefix: str = "/sdap
             title = str(body["sd_model_checkpoint"])
             entry = _entries_by_title(_image_entries(deps)).get(title)
             if entry is None or not _model_visible(auth, title, entry):
-                raise validation_error("sd_model_checkpoint", "unknown model; see GET /sdapi/v1/sd-models")
+                raise validation_error("sd_model_checkpoint", "unknown model; choose one from the list of models")
             session.model = title
         return JSONResponse(None)
 

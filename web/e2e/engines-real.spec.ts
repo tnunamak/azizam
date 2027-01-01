@@ -181,7 +181,7 @@ for (const width of [1280, 390]) {
     const tokenEntryId = initialStart[4].id;
     await page.goto(`/engines/?engine=${id}`);
     await expect(page.getByRole("heading", { level: 1, name: `Contract ${width}` })).toBeVisible();
-    await expect(page.getByTestId("engine-health")).toContainText("Unknown");
+    await expect(page.getByTestId("check-line")).toContainText("Azizam checks it when it starts.");
     const arg = page.getByRole("textbox", { name: "Start command argument 2" });
     await expect(arg).toHaveValue(start[2]);
     const token = page.getByRole("textbox", { name: "process start command Argument 4", exact: true });
