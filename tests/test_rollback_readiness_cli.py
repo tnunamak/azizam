@@ -462,6 +462,37 @@ def test_cli_without_a_target_and_with_an_unknown_target_keeps_refusing_retained
     assert json.loads(result.stdout)["reason"] == "retained_deleted_jobs"
 
 
+def test_a_target_that_cannot_open_stored_files_is_refused_while_some_are_only_there(tmp_path, monkeypatch, capsys):
+    from gateway.library_copies import LibraryCopies
+
+    path, media = tmp_path / "jobs.db", tmp_path / "media"
+    media_jobs.init_db(path)
+    media.mkdir()
+    readiness = _load_script()
+    repo = tmp_path / "repo"
+    (repo / "gateway").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "before")
+    (repo / "gateway" / "library_files.py").touch()
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "opens them")
+    assert [readiness.target_opens_stored_files(rev, repo) for rev in ("HEAD", "HEAD~1", None, "--help")] == [True, False, False, False]
+    monkeypatch.setattr(readiness, "target_opens_stored_files", lambda rev: rev == "knows")
+
+    def ready(target):
+        code = readiness.main(["--store", str(path), "--json", "--target-commit", target, "--media-folder", str(media)])
+        return code, json.loads(capsys.readouterr().out)["reason"]
+
+    assert ready("older") == (0, None)       # nothing was ever copied
+    copies = LibraryCopies(tmp_path / "library_copies.db")
+    copy = copies.plan("library-1", "a" * 64 + ".flac", "b" * 64, 5, modified_ns=1, clean_version=1)
+    copies.prove(copy.key, sha256=copy.sha256, size=5)
+    assert ready("older") == (2, "files_only_on_storage") and ready("knows") == (0, None)
+    (media / copy.name).write_bytes(b"bytes")
+    assert ready("older") == (0, None)
+    copies.close()
+
+
 def test_a_graft_does_not_make_an_older_target_look_newer(tmp_path, monkeypatch):
     readiness = _load_script()
     repo = tmp_path / "repo"

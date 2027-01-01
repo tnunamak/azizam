@@ -1,13 +1,13 @@
 # The Library on external storage
 
-Status: design, 2026-12-31. Base: main `7ce3f7357`. Not built.
+Status: built, 2026-12-31.
 
 A person can let Azizam keep the Library's files on storage of their own, such as a NAS or an S3-compatible service.
-Every new song, picture, video and 3D file is made and kept on this computer first, and then copied there. Later the
-person can let Azizam keep only the recent files on this computer. Older files come back when somebody opens them.
+Every new song, picture, video and 3D file is made on this computer first, and then copied there. This computer then keeps
+only the files that were used last. Older files come back when somebody opens them.
 
 The owner asked for it on 2026-12-31: "azizam library should probably support external storage too. not sure if we
-should use OpenDAL or some kind of general interface", and "make sure it's best in class".
+should use OpenDAL or some kind of general interface", and "make sure it's best in class". About keeping a copy in both places: "A second copy? Why isn't there only one..."
 
 ## 1. The promise
 
@@ -17,8 +17,8 @@ should use OpenDAL or some kind of general interface", and "make sure it's best 
 4. A deleted file is deleted in both places.
 5. The files can always come back to this computer.
 
-Azizam does not promise that this is a backup. While both places hold a file, there are two copies. After the local copy
-is freed, there is one, and the screen says so. Two Azizam installations cannot share one Library folder on the storage.
+Azizam does not promise that this is a backup. Most files are only on the storage, and the screen says so and asks for a
+backup of it. Two Azizam installations cannot share one Library folder on the storage.
 
 ## 2. What others do
 
@@ -57,7 +57,7 @@ protocols. If a second protocol is ever needed, obstore replaces one file.
 | `gateway/library_store.py` | Moves bytes to and from one S3-compatible bucket. Typed errors. | boto3, nothing of the Library |
 | `gateway/library_copies.py` | The record of every copy: one table in its own `library_copies.db`, beside the job database, and the only functions that change it. | SQLite, no network |
 | `gateway/library_files.py` | The one place that answers "is this file kept, how large is it, give me the real file". Fetches it back when needed. | the two above, the folder |
-| `gateway/library_sync.py` | One background thread: copies new files, proves them, removes retired copies, writes the manifest. | all of the above |
+| `gateway/library_sync.py` | One background thread: copies new files, proves them, removes retired copies, writes the manifest, frees files. | all of the above |
 
 ### 4.1 `library_store.py`
 
@@ -141,7 +141,7 @@ def let_go(path: Path) -> None               # before a delete: the stored copie
 `path` is the file's place in the folder, as `asset_cache_path` returns it: for a file that is away, the record gives the
 ending. With no storage connected, each function says what the folder alone says. `here` and `read` can take seconds, so
 they never run on the event loop. A file that cannot be opened raises `FileAway`, whose sentence reaches the person in an
-answer, in a job that fails, and in a tool. In release 2, `here` also has to keep the file from being freed while it is used.
+answer, in a job that fails, and in a tool. `here` also notes that the file is used, so that it is not freed for a day.
 
 Fetching back: one fetch per file however many ask; to a temporary name in the same folder; the free space is checked
 first; size and SHA-256 must match the row; under the Library lock it looks again that the row is still `stored` and
@@ -167,8 +167,9 @@ After changes, at most every five minutes, the thread writes `manifest.json`: fo
 size, and its sidecar. It holds no prompts and no keys. A retired copy is taken out of the manifest before it is deleted.
 
 `python -m gateway.library_restore --address … --bucket … [--folder …] [--region …] [--give-to EMAIL]` on a new
-installation reads the manifest, writes the sidecars and the table rows, takes over the Library id, and brings every file
-back. It names each file that did not come back and can be run again. A file that is there already with other bytes gets
+installation reads the manifest, writes the sidecars and the table rows, takes over the Library id, and checks that the
+storage has every file, byte for byte: by the storage's own checksum, or by reading the file when it reports none. With `--everything-here` it brings them all to this computer and keeps them there. It names each file
+that is not in the Library again and can be run again. A file that is there already with other bytes gets
 the name `before-restore-…` beside the restored one; in its place, the copier would take it for the newer version and retire
 the good copy. Those files are renamed, and the sidecars and rows written, after nothing can refuse the place any more
 and before it counts as connected. So a place that is refused changes nothing. A restore that breaks off later (the disk is
@@ -179,8 +180,8 @@ The list can be five minutes behind the table, and the table can come from an ol
 know proves that the table is the older one, and the listed copy counts. A key that it does know proves that the table was
 there when that copy was made, so what it says since (replaced, deleted) stands.
 
-A sidecar that is missing or damaged here stays in the list with its key; it is never given to other bytes of the same name,
-which can be another person's. A damaged entry of the list is skipped by the copier and by the restore alike, and the copier
+A sidecar that is missing or damaged here stays in the list with its key; it is never given to a newer copy of that name,
+because the same content can be deleted and made again by another person. A damaged entry of the list is skipped by the copier and by the restore alike, and the copier
 keeps such a list under another name before it writes a new one. When a gateway starts and the list names objects its table
 does not know (the databases are lost, or from an older backup), it changes nothing there and asks for a restore. `--give-to` names the person who gets the files of
 people with no account there, also when an earlier run left them without one. The list comes from outside: it is checked
@@ -192,28 +193,37 @@ place; only the restore takes it over. Connecting reads that file before it writ
 folder is refused while a file that is only on the present storage is not at the new place too. Each such file is
 proven there as after an upload.
 
-## 5. Two releases
+## 5. One copy, and where it is
 
-**Release 1 copies and understands. Nothing leaves this computer.**
-All of section 4, the screen (section 7), and every place in section 6. A Library file and its sidecar are also synced to
-disk (file, then folder) before the job says "done", so a power cut cannot leave an empty file behind. It can already open a file that is only on the
-storage. So if a later version is rolled back to it, nothing breaks. A version before release 1 knows nothing of the copies: what is
-deleted there stays on the storage, and counts as "only there" after the next upgrade.
+The storage is the Library's home. This computer holds what is not there yet, and up to N GB of the files that were used
+last. The owner sets N, or "Everything". A storage that is connected for the first time starts with 10 GB.
 
-**Release 2 frees space.** The owner may set "Keep up to N GB on this computer". Until they do, everything stays.
-- A file may be freed only if: it is older than 24 hours; nobody uses it; its row is `stored`; its local bytes have the
-  row's hash; and the whole stored copy was just read back and has that hash too. The last check and the unlink happen
-  under the Library lock. The longest unused go first.
-- Uploaded model files (`gateway/adapter_upload.py`) always stay. Engines read them from the folder themselves, so release 1
-  already brings one that is missing here back by itself.
-- "Bring everything back" and "Move to other storage" use the same steps: fetch, plan, prove, retire the old copy.
-  Disconnecting is refused while a file is only there.
-- Proving many moved files gets a progress line and a cancel, outside the lock of the settings.
-- Free space is reserved before a fetch or a new result is written, and fetched files give way first.
-- A rollback below release 1 is refused while any file is away (`scripts/rollback_readiness.py`).
-- The thread also proves stored copies again from time to time, and sends one again that the storage has lost.
+**Freeing** (`LibrarySync._free`, `LibraryFiles.free`) is the last step of a pass. While the files here are more than N GB,
+the one that was not used for longest goes, if all of this holds:
+- It was not used for 24 hours. A use is a call of `here` or `read`; after a restart of the gateway, the time since when
+  its bytes are in the folder counts. So a reader has a day between asking for the path and opening it.
+- Its row is `stored` and is about the bytes that are here. The manifest lists it, so a new computer can find it.
+- The whole stored copy was just read back and has the row's hash. What is here is not hashed again: if the disk damaged it
+  without changing its size and time, the stored copy is the good one.
+- Under the Library lock, the file, its row, the connection and the last use are still the same.
 
-Release 2 ships after release 1 has copied and proven one real Library, and a restore on an empty installation has worked.
+Uploaded model files always stay and do not count: engines read them from the folder themselves. Sidecars stay too.
+
+**A copy that is not whole** is found at that moment, while the file is still here. The same bytes are sent again to the
+same key, and an hour later the file is looked at again.
+
+**Everything** brings all files back, and then the storage can be disconnected. That is refused while a file is only
+there. A lock (`LibraryFiles.staying`) keeps a file from being freed between that check and the end of the connection.
+
+**A new version of the metadata cleaner** has to see every file. Files that are away come back a minute's work at a time,
+are cleaned and copied, and are the first to go again, also when the cleaner wrote them anew. While the files here are more
+than 1 GB over the owner's limit, no more come.
+
+**Rollback.** A build without `gateway/library_files.py` takes a file that is away for a missing one. So
+`scripts/rollback_readiness.py` refuses such a target while a file is only on the storage.
+
+**Not built:** moving to another storage with progress and cancel (today: choose Everything, disconnect, connect the other
+one); reserving disk space over several fetches at once; proving copies again from time to time.
 
 ## 6. Places that read "not in the folder" as "gone"
 
@@ -247,15 +257,19 @@ unmounted disk looks.
 
 Settings > Library > **Where files are kept**.
 
-- "This computer: 44 GB, 5,581 files."
-- "Your storage: all files copied" / "3 GB still to copy" / "does not answer since 2:10 PM. New files are safe here."
+- "This computer: 10 GB, 1,204 files. Keeps the files you used last. The others open from your storage." With the choice
+  "Up to 10 GB" … "Everything".
+- "Your storage: all files are there: 5,581 files, 44 GB" / "3 GB still to copy" / "does not answer since 2:10 PM. New files
+  are safe here."
+- "4,377 files are only on this storage, so make sure it has a backup. To disconnect it, first keep everything on this
+  computer." / "… are still coming back to this computer."
 - **Connect storage**: Address, Bucket, Folder, Access key, Secret key, and **Test and connect**. "Works with
   S3-compatible storage such as Garage, SeaweedFS, Backblaze B2, Cloudflare R2 and Amazon S3."
 - Each failure is its own sentence: no answer at this address; the keys were refused; there is no such bucket; this place
   belongs to another Azizam; the storage is full.
-- Release 2: an item says where it is when that matters ("Getting it from your storage").
 
-The keys live in the encrypted secret store. The screen uses `GET`, `PUT` and `DELETE /admin/api/operator/library-storage`;
+The keys live in the encrypted secret store. The screen uses `GET`, `PUT`, `PATCH` and
+`DELETE /admin/api/operator/library-storage`;
 only the owner may, a change needs a recent sign-in, and a restore is a command (P21).
 
 ## 8. Expect it to work because
@@ -265,7 +279,8 @@ only the owner may, a change needs a recent sign-in, and a restore is a command 
 - **The likeliest wrong assumption was tested on a real server.** Garage 2.2 refuses a PUT with a wrong SHA-256 and reports
   the right one afterwards. A server that does not is detected by `check()`, and its copies are read back.
 - **Fetching whole files is fast enough for these sizes.** A 22 MB song needs about 0.3 s on a healthy home network.
-- **Nothing irreversible happens in release 1.**
+- **The one step that cannot be undone, the unlink, comes after the whole stored copy was read back.** Each thing that can
+  happen during that reading has a test.
 
 ## 9. What was argued and rejected
 
@@ -276,11 +291,11 @@ Three models answered alone and then attacked one proposal (2026-12-31).
 | The object is named after the file's hash | A late delete removes a newer upload. Shown by the model. |
 | Owners and makers move into the table now | A different change. Sidecars stay small, local and in the manifest. |
 | One row per file name | A cleaned file has two versions for a while. One row per upload covers it. |
-| Freeing space in the first release | An older version would show those files as missing and offer to delete their entries. |
+| Two copies of everything, here and on the storage | The disk of this computer fills up all the same, and a NAS has its own backup. |
 | Signed direct links from the storage | The access check, metadata modes and the phone's network all need Azizam in between. |
 | Automatic removal of unknown objects | Gitea 36227. The table already knows every object that Azizam wrote. |
 
-**Still disagreed:** one member wants to stream ranges straight from the storage in release 1. The others prefer to fetch
+**Still disagreed:** one member wants to stream ranges straight from the storage. The others prefer to fetch
 the whole file. Decision: fetch the whole file, and measure. If a song takes longer than two seconds to start in one of
 twenty plays on a healthy network, streaming is added inside `library_files.py`.
 

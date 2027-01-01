@@ -26,7 +26,7 @@ ADDED_PATHS: dict[str, str] = {
                                           "tests/test_engine_process_template.py covers it",
     "/admin/api/operator/adapter-uploads": "owner-only switch and size cap for member adapter uploads (read and write, audited, step-up on write); "
                                            "tests/test_adapter_upload_setting.py covers it",
-    "/admin/api/operator/library-storage": "owner-only read, connect and disconnect of the owner's own storage for Library files (audited, step-up on "
+    "/admin/api/operator/library-storage": "owner-only read, connect, change and disconnect of the owner's own storage for Library files (audited, step-up on "
                                            "write); tests/test_library_storage_api.py covers it",
     "/admin/api/operator/model-routes": "owner-only read and save of the ordered targets of one model (GET and PUT, one registry edit with a "
                                         "generation check); tests/test_model_route_editor.py covers it",
@@ -266,9 +266,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
             # 357929a6d62f9cb38e580ec51bcfba0b84d4d9673b7c5aacb643551a2091156e.
             # Re-captured 2026-12-29: POST /v1/live/sessions and its /openai twin are new, and nothing else moved. Before,
             # 7080f423aa90a98badce89d1b8dc931a3bc2339dc28fbd73e335f6b5e467cb62.
-            # Re-captured 2026-12-31: the three operations of /admin/api/operator/library-storage are new; nothing else moved.
+            # Re-captured 2026-12-31: the four operations of /admin/api/operator/library-storage are new; nothing else moved.
             # Before, d6d7aab36ff50bfe145a11e546780709e7e21d96c69ecebde720e270f41968ff.
-        assert route_graph.openapi_digest(proxy.app) == "89e753f5f9fab24d71c547c7d6149eaec26713a5116e8c8e7e1668ea4fc62ccd"
+        assert route_graph.openapi_digest(proxy.app) == "fb2b8ce2ad70d4f5b6684e859a6422583016572cbe6ce604b52b254454cc4463"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
@@ -295,6 +295,6 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # Re-captured 2026-12-26: c698196a... to f8fdfba3... for the two workflows that follow a given sound, and the upright sizes and
     # default size of the two workflows between two pictures.
     # Re-captured 2026-12-29: f8fdfba3... to 1bcce7b6... for POST /v1/live/sessions and its /openai twin.
-    # Re-captured 2026-12-31: 1bcce7b6... to f0b33226... for the three operations of /admin/api/operator/library-storage.
+    # Re-captured 2026-12-31: 1bcce7b6... to d6859e55... for the four operations of /admin/api/operator/library-storage.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

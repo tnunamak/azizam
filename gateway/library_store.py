@@ -176,7 +176,7 @@ class S3Store:
         digest = hashlib.sha256(data).hexdigest()
         try:
             self._put(key, data, sha256=digest, size=len(data))
-            back = _Collect()
+            back = Nowhere()
             if self.fetch(key, back, size=len(data)) != digest:
                 raise StoreError("wrong_bytes")
             found = self.stat(key)
@@ -196,7 +196,9 @@ class S3Store:
                 self.delete(made)
 
 
-class _Collect:
+class Nowhere:
+    """Where bytes go that are only counted and checked."""
+
     def write(self, chunk: bytes) -> int:
         return len(chunk)
 

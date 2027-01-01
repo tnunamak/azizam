@@ -33,6 +33,10 @@ export interface ConnectedLibraryStorage {
   copied: LibraryStorageCounts;
   to_copy: LibraryStorageCounts;
   only_there: LibraryStorageCounts;
+  /** How many GB of the Library also stay on this computer; null: all of it. */
+  keep_here_gb: number | null;
+  /** This computer's disk is too full to bring files back. */
+  no_room: boolean;
   too_large: number;
   /** Damaged files: the prompt inside cannot be removed, so they are not sent. */
   unreadable: number;
@@ -45,13 +49,13 @@ export interface LibraryStorageView {
 }
 
 export const CONNECT_DESCRIPTION =
-  "Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.";
+  "Keep your Library on storage you choose, such as a NAS or a cloud bucket. This computer then keeps only the files you used last, so its disk does not fill up.";
 
 export const CONNECT_HELPER =
-  "Works with S3-compatible storage such as Garage, SeaweedFS, Backblaze B2, Cloudflare R2 and Amazon S3.";
+  "Works with S3-compatible storage such as Garage, SeaweedFS, Backblaze B2, Cloudflare R2 and Amazon S3. Older files will be only there, so make sure it has a backup.";
 
 export const DISCONNECT_QUESTION =
-  "Azizam stops copying files to this storage. Nothing is deleted here or there.";
+  "Azizam stops using this storage. New files stay on this computer. Nothing is deleted here or there.";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
 
@@ -90,12 +94,38 @@ export function hasWorkLeft(
   return !!storage && storage.to_copy.files > 0;
 }
 
-/** While files are still copying the screen asks again every 5 seconds;
+export const KEEP_EVERYTHING = "everything";
+
+/** What the owner can choose, with the present value when it is another. */
+export function keepHereChoices(now: number | null): string[] {
+  const sizes = new Set([1, 5, 10, 25, 50, 100, 250]);
+  if (now !== null) sizes.add(now);
+  return [
+    ...[...sizes].sort((a, b) => a - b).map(String),
+    KEEP_EVERYTHING,
+  ];
+}
+
+export function keepHereLabel(choice: string): string {
+  return choice === KEEP_EVERYTHING
+    ? "Everything"
+    : `Up to ${formatNumber(Number(choice))} GB`;
+}
+
+/** Files that should be on this computer too, and are still on their way. */
+function comingBack(storage: ConnectedLibraryStorage): boolean {
+  return storage.keep_here_gb === null && storage.only_there.files > 0;
+}
+
+/** While files are still copying or coming back the screen asks again every 5 seconds;
  * otherwise every minute. The caller stops asking while the page is hidden. */
 export function pollIntervalMs(
   view: LibraryStorageView | null | undefined,
 ): number {
-  return hasWorkLeft(view?.storage) ? 5_000 : 60_000;
+  const storage = view?.storage;
+  return hasWorkLeft(storage) || (storage && comingBack(storage))
+    ? 5_000
+    : 60_000;
 }
 
 /** How much of the copying is done, 0–100, for the progress bar. Counted in
@@ -119,7 +149,7 @@ export function storageHeadline(storage: ConnectedLibraryStorage): string {
     return storage.message ?? "Your storage is not answering.";
   if (hasWorkLeft(storage))
     return `${formatStorageBytes(storage.to_copy.bytes)} still to copy (${fileCount(storage.to_copy.files)})`;
-  return "All files copied";
+  return `All files are there: ${filesAndSize(storage.copied)}`;
 }
 
 /** "Since 2:10 PM" today; the date too when it is not today:
@@ -165,12 +195,18 @@ export function unreadableSentence(unreadable: number): string | null {
     : `${formatNumber(unreadable)} files are damaged and are not copied.`;
 }
 
-/** Why Disconnect is not offered yet: "12 files are only on this storage." */
-export function onlyThereSentence(onlyThere: number): string | null {
-  if (onlyThere <= 0) return null;
-  return onlyThere === 1
-    ? "1 file is only on this storage."
-    : `${formatNumber(onlyThere)} files are only on this storage.`;
+/** What only this storage has, and so why Disconnect is not offered yet. */
+export function onlyThereSentence(
+  storage: ConnectedLibraryStorage,
+): string | null {
+  const files = storage.only_there.files;
+  if (files <= 0) return null;
+  const one = files === 1;
+  if (!comingBack(storage))
+    return `${fileCount(files)} ${one ? "is" : "are"} only on this storage, so make sure it has a backup. To disconnect it, first keep everything on this computer.`;
+  return storage.no_room
+    ? `${fileCount(files)} cannot come back: the disk of this computer is too full.`
+    : `${fileCount(files)} ${one ? "is" : "are"} still coming back to this computer.`;
 }
 
 export interface LibraryStorageForm {

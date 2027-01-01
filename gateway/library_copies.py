@@ -125,11 +125,13 @@ class LibraryCopies:
             )
             return Copy(**conn.execute("SELECT * FROM library_copies WHERE key=?", (key,)).fetchone())
 
-    def sent(self, key: str) -> None:
-        """An upload is about to start. From now on its bytes may arrive for a while, whatever happens here."""
+    def sent(self, key: str) -> bool:
+        """An upload is about to start, the first or a repair of a stored copy. From now on its bytes may arrive for a
+        while, whatever happens here. False: the file was deleted since, so nothing may be sent."""
         with self._connection(write=True) as conn:
-            conn.execute("UPDATE library_copies SET last_sent_at=? WHERE key=? AND state='sending'",
-                         (self._clock(), key))
+            return bool(conn.execute(
+                "UPDATE library_copies SET last_sent_at=? WHERE key=? AND state IN ('sending','stored')",
+                (self._clock(), key)).rowcount)
 
     def failed(self, key: str, error: str | None, *, retry_after: float) -> None:
         with self._connection(write=True) as conn:

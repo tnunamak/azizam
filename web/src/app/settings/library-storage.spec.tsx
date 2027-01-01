@@ -33,6 +33,8 @@ const connected = (
   copied: { files: 5581, bytes: 44_000_000_000 },
   to_copy: { files: 0, bytes: 0 },
   only_there: { files: 0, bytes: 0 },
+  keep_here_gb: 10,
+  no_room: false,
   too_large: 0,
   unreadable: 0,
   ...overrides,
@@ -131,14 +133,14 @@ describe("where files are kept", () => {
     expect(screen.getByText("/srv/library")).toBeVisible();
     expect(
       screen.getByText(
-        "Keep a second copy of every Library file on storage you choose, such as a NAS or a cloud bucket. Everything also stays on this computer.",
+        "Keep your Library on storage you choose, such as a NAS or a cloud bucket. This computer then keeps only the files you used last, so its disk does not fill up.",
       ),
     ).toBeVisible();
 
     const dialog = await openForm(user);
     expect(
       within(dialog).getByText(
-        "Works with S3-compatible storage such as Garage, SeaweedFS, Backblaze B2, Cloudflare R2 and Amazon S3.",
+        "Works with S3-compatible storage such as Garage, SeaweedFS, Backblaze B2, Cloudflare R2 and Amazon S3. Older files will be only there, so make sure it has a backup.",
       ),
     ).toBeVisible();
     expect(
@@ -191,7 +193,7 @@ describe("where files are kept", () => {
     put = accepted;
     await user.click(screen.getByRole("button", { name: "Test and connect" }));
 
-    expect(await screen.findByText("All files copied")).toBeVisible();
+    expect(await screen.findByText("All files are there: 5,581 files, 44 GB")).toBeVisible();
     expect(screen.getByText(/s3\.example\.com · azizam/)).toBeVisible();
     const request = sent.find((call) => call.method === "PUT")!;
     expect(request.path).toBe(PATH);
@@ -275,7 +277,9 @@ describe("where files are kept", () => {
     mount();
     const button = await screen.findByRole("button", { name: "Disconnect" });
     expect(button).toBeDisabled();
-    expect(screen.getByText("12 files are only on this storage.")).toBeVisible();
+    expect(
+      screen.getByText(/^12 files are only on this storage, so make sure/),
+    ).toBeVisible();
     expect(button).toHaveAttribute(
       "aria-describedby",
       "library-storage-only-there",
@@ -292,7 +296,7 @@ describe("where files are kept", () => {
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByText(
-        "Azizam stops copying files to this storage. Nothing is deleted here or there.",
+        "Azizam stops using this storage. New files stay on this computer. Nothing is deleted here or there.",
       ),
     ).toBeVisible();
     // the list refreshes behind the question
@@ -307,6 +311,30 @@ describe("where files are kept", () => {
     const request = sent.find((call) => call.method === "DELETE")!;
     expect(request.headers.get("If-Match")).toBe("7");
     expect(mocks.success).toHaveBeenCalledWith("Storage disconnected.");
+  });
+
+  it("changes how much stays on this computer", async () => {
+    current = view(connected({ only_there: { files: 12, bytes: 300 } }));
+    const user = userEvent.setup();
+    mount();
+    const choice = await screen.findByRole("combobox", {
+      name: "Keep on this computer",
+    });
+    expect(choice).toHaveTextContent("Up to 10 GB");
+    current = view(
+      connected({ keep_here_gb: null, only_there: { files: 12, bytes: 300 } }),
+      "8",
+    );
+    await user.click(choice);
+    await user.click(await screen.findByRole("option", { name: "Everything" }));
+    expect(
+      await screen.findByText(
+        "12 files are still coming back to this computer.",
+      ),
+    ).toBeVisible();
+    const request = sent.find((call) => call.method === "PATCH")!;
+    expect(request.body).toEqual({ keep_here_gb: null });
+    expect(request.headers.get("If-Match")).toBe("7");
   });
 
   it("is not shown to a member, who never asks the gateway for it", async () => {
