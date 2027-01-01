@@ -29,11 +29,12 @@ _BUSY = {"SlowDown", "ServiceUnavailable", "InternalError", "RequestTimeout", "5
 
 
 class StoreError(Exception):
-    """``code``: unreachable, refused, no_bucket, full, too_large, wrong_bytes, not_there or other. It holds no text of the storage."""
+    """``code``: unreachable, refused, no_bucket, full, too_large, wrong_bytes, not_there or other. It holds no text of the storage.
+    ``no_connection``: not even a connection could be made. A single slow or broken answer is not that."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, *, no_connection: bool = False) -> None:
         super().__init__(f"library storage: {code}")
-        self.code = code
+        self.code, self.no_connection = code, no_connection
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,9 @@ def _errors() -> Iterator[None]:
                 raise StoreError(meaning) from None
         raise StoreError("unreachable" if status in _BUSY else "refused" if status in _REFUSED else
                          "too_large" if status in _TOO_LARGE else "other") from None
-    except (failure.HTTPClientError, failure.ConnectionError, failure.IncompleteReadError) as exc:
+    except failure.ConnectionError as exc:
+        raise StoreError("unreachable", no_connection=True) from exc
+    except (failure.HTTPClientError, failure.IncompleteReadError) as exc:
         raise StoreError("unreachable") from exc
     except failure.BotoCoreError as exc:
         raise StoreError("other") from exc

@@ -11,10 +11,12 @@ its preview (``remove_thumbnail``).
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import __version__ as PILLOW_VERSION, features
@@ -33,7 +35,9 @@ _IMAGE_SUFFIXES = {suffix for suffix, mime in SUFFIX_MEDIA_TYPES.items() if KIND
 _VIDEO_SUFFIXES = {suffix for suffix, mime in SUFFIX_MEDIA_TYPES.items() if KIND_NAMES.get(kind_for_media_type(mime), {}).get("thumbnail_frame")}
 _MAX_SOURCE_BYTES = 64 * 1024 * 1024
 _MAX_SOURCE_PIXELS = 100_000_000  # Skip image previews above 100 MP, even for small source files.
-_SLOTS = threading.BoundedSemaphore(3)  # a screen of new tiles must not take every core
+# A screen of new tiles must not take every core, nor the shared threads that all other requests need: the picture of each
+# may have to come from a slow storage first.
+_MAKERS = ThreadPoolExecutor(max_workers=3, thread_name_prefix="thumbnail")
 _LOCKS_GUARD = threading.Lock()
 _LOCKS: dict[str, threading.Lock] = {}
 
@@ -51,6 +55,16 @@ def remove_thumbnail(source: Path | None) -> None:
         thumbnail_path(source).unlink(missing_ok=True)
 
 
+def made_before(source: Path) -> Path | None:
+    """The preview file for ``source`` when there is one already."""
+    return thumbnail_path(source) if can_thumbnail(source) and _fresh(thumbnail_path(source), source) else None
+
+
+async def make(source: Path) -> Path | None:
+    """``thumbnail_for`` on a thread of its own kind, after the previews that were asked for earlier."""
+    return await asyncio.get_running_loop().run_in_executor(_MAKERS, thumbnail_for, source)
+
+
 def thumbnail_for(source: Path) -> Path | None:
     """Return the preview file for ``source``, making it if needed; None if it cannot be made. A file that is only on the
     owner's storage is fetched when it has no preview yet."""
@@ -64,11 +78,10 @@ def thumbnail_for(source: Path) -> Path | None:
     with lock:
         if _fresh(target, source):
             return target
-        with _SLOTS:
-            try:
-                return _make(library_files.here(source), target)
-            except Exception:
-                return None
+        try:
+            return _make(library_files.here(source), target)
+        except Exception:
+            return None
 
 
 def _fresh(target: Path, source: Path) -> bool:

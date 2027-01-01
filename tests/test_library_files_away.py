@@ -1,9 +1,17 @@
 """What people and jobs see of a Library file that is only on the owner's storage: the same as before, or why not."""
 from __future__ import annotations
 
+import asyncio
+import socket
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+
+import httpx
 import pytest
 
 from gateway import library_files
+from gateway.library_store import Place, S3Store
 from tests.library_storage_rig import flac, glb, jpg, png
 from tests.support.declared_file_engine import app_key, headers, refine, start_engine, submit, wait
 from tests.support.fake_upstream import fake_upstreams  # noqa: F401
@@ -68,6 +76,47 @@ def test_a_preview_is_made_of_a_picture_that_is_away(mine):
     client, _, made, _ = mine
     preview = client.get(listed(client)[made["picture"]]["thumbnail_url"])
     assert preview.status_code == 200 and preview.headers["content-type"].startswith("image/")
+
+
+def test_a_silent_storage_does_not_hold_up_the_rest(owner, library, monkeypatch):  # noqa: F811
+    """A page asks for many previews at once, and the computer with the storage is off."""
+    import proxy
+
+    client, _, owner_id, _ = owner
+    assets = [proxy.store_asset_bytes(png(shade), kind="img", suffix=".png", owner_key_hash=f"user:{owner_id}",
+                                      maker_person_id=owner_id) for shade in range(40)]
+    leave_only_there(client, library, *assets)
+    links = [item["thumbnail_url"] for item in listed(client).values()]
+    with socket.socket() as taken:      # nothing listens there
+        taken.bind(("127.0.0.1", 0))
+        silent = S3Store(Place(f"http://127.0.0.1:{taken.getsockname()[1]}", "b"), "key", "secret", connect_s=1, attempts=1)
+        fetch, goes_on, tries = silent.fetch, threading.Event(), []
+
+        def slow(key, target, *, size):
+            tries.append(key)
+            assert goes_on.wait(30)
+            return fetch(key, target, size=size)
+
+        monkeypatch.setattr(silent, "fetch", slow)
+        before = proxy.LIBRARY_FILES.connected
+        proxy.LIBRARY_FILES.connected = replace(before, store=silent)
+
+        async def page():
+            asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(3))      # what every other request shares
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy.app), base_url="http://testserver") as http:
+                previews = [asyncio.create_task(http.get(link)) for link in links]
+                while len(tries) < 3:
+                    await asyncio.sleep(0.01)
+                try:
+                    await asyncio.wait_for(asyncio.to_thread(int), 10)
+                finally:
+                    goes_on.set()
+                return {answer.status_code for answer in await asyncio.gather(*previews)}
+
+        assert asyncio.run(page()) == {404}
+        assert len(tries) == 3      # the others were told at once
+    proxy.LIBRARY_FILES.connected = before
+    assert client.get(links[0]).status_code == 200
 
 
 def test_a_deleted_file_goes_from_the_storage_too(mine):

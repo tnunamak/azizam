@@ -1,6 +1,7 @@
 """The storage is the Library's home: this computer keeps the files used last, and no file is ever without a whole copy."""
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -108,6 +109,28 @@ def test_a_file_that_is_being_deleted_is_not_sent_again(library, monkeypatch):
     monkeypatch.setattr(library_sync, "sha256_of", slow)
     library.run()
     assert key not in library.storage.objects
+
+
+def test_a_full_storage_still_loses_deleted_files_and_this_disk_is_freed(library, tmp_path):
+    deleted, old = songs(library, 2)
+    library.run()
+    library.copies.retire_name(deleted.name)
+    deleted.unlink()
+    waiting = [library.add(flac(tail), ".flac") for tail in (b"a", b"b")]
+    library.storage.full = True
+    library.clock.now += UNUSED_S + 1
+    keep(library, 0)
+    for _ in range(2):      # a restart must not take the list, which still names the deleted file, for a lost database
+        with pytest.raises(StoreError, match="full"):
+            library.run()
+        assert list(library.stored()) == [library.copies.stored("library-1", old.name).key]
+        assert here([old, *waiting]) == [False, True, True]
+        library.sync = library_sync.LibrarySync(library.files, lambda: tmp_path / "clean.db", clock=library.clock)
+    library.storage.full = False
+    library.clock.now += 700
+    library.run()
+    rows = json.loads(library.storage.objects["library/manifest.json"])["files"]
+    assert {row["name"] for row in rows} == library.names() == {path.name for path in (old, *waiting)}
 
 
 def test_a_storage_that_is_off_or_is_another_one_takes_nothing_away(library):
