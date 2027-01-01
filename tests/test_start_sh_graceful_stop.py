@@ -150,6 +150,33 @@ class StartScriptGracefulStopTests(unittest.TestCase):
             start()
             self.assertEqual(log.read_text().splitlines().count("prisma generate"), 3)
 
+    def test_node_for_prisma_is_pinned_kept_in_the_installation_and_repaired(self) -> None:
+        """1 January 2027: the newest Node was an alpha that nodeenv cannot install, and the gateway did not start."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            _prepare_start_fixture(work)
+            (work / "proxy.py").write_text("import os\nprint(os.environ['PRISMA_HOME_DIR'], os.environ['PRISMA_NODEENV_CACHE_DIR'])\n")
+            _write_python_wrapper(work / "bin" / "python3")
+            _write_awk_wrapper(work / "bin" / "awk")
+            for tool in ("bash", "cat", "cut", "date", "dirname", "env", "grep", "kill", "ln", "mkdir", "mktemp", "mv", "ps", "rm", "sed",
+                         "sha256sum", "sleep", "test", "timeout", "touch", "tr", "chmod", "flock", "basename", "head", "tail", "cp", "id", "stat", "readlink"):
+                if (found := shutil.which(tool)) and not (work / "bin" / tool).exists():
+                    (work / "bin" / tool).symlink_to(found)
+            log = work / "log.txt"
+            env = {**{k: v for k, v in os.environ.items() if not k.startswith("PRISMA_")}, "FAKE_LOG": str(log),
+                   "DATABASE_URL": "postgresql://fixture", "PATH": str(work / "bin")}  # no node on PATH, as under systemd
+            home, node = work / "venv" / "prisma", work / "venv" / "prisma" / "nodeenv"
+
+            def start():
+                result = subprocess.run(["/bin/bash", "start.sh"], cwd=work, env=env, capture_output=True, text=True, timeout=START_HANG_TIMEOUT_S)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"{home} {node}", result.stdout)
+                return log.read_text().splitlines().count(f"nodeenv --force --node=26.14.0 {node}")
+
+            (node / "src").mkdir(parents=True)  # what an interrupted install leaves
+            self.assertEqual(start(), 1)
+            self.assertEqual(start(), 1)
+
     def test_prisma_generation_failure_refuses_before_proxy_start(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -344,7 +371,9 @@ def _write_python_wrapper(path: Path) -> None:
     path.write_text(
         "#!/bin/bash\n"
         'if [[ $1 == -c && $2 == *find_spec* ]]; then echo "$PWD/schema.prisma"; exit 0; fi\n'
-        'if [[ $1 == -c && $2 == "from prisma import Prisma" ]]; then test -f venv/.fake-prisma-client; exit $?; fi\n'
+        'if [[ $1 == -c && $2 == "from prisma.client import"* ]]; then test -f venv/.fake-prisma-client; exit $?; fi\n'
+        'if [[ $1 == -m && $2 == nodeenv ]]; then echo "nodeenv ${*:3}" >> "$FAKE_LOG"; mkdir -p "${@: -1}/bin"; printf "#!/bin/bash\\n" > "${@: -1}/bin/node"; chmod +x "${@: -1}/bin/node"; exit 0; fi\n'
+        'if [[ $1 == -m && $2 == prisma && $3 == --version ]]; then exit 0; fi\n'
         'if [[ $1 == -m && $2 == prisma && $3 == generate ]]; then\n'
         '  echo "prisma generate" >> "$FAKE_LOG"\n'
         '  if [[ ${FAKE_PRISMA_GENERATE_EXIT:-0} != 0 ]]; then exit "$FAKE_PRISMA_GENERATE_EXIT"; fi\n'

@@ -260,8 +260,9 @@ The chat sidecar runs in one of two launch modes, and the defaults differ:
 | `AZIZAM_LITELLM_PID_FILE` | PID file for the sidecar that `start.sh` manages | `data/litellm.pid` under the launcher; direct sidecar startup defaults to `litellm.pid` beside the generated config |
 | `AZIZAM_LITELLM_RELOAD_INTERVAL` | Seconds between checks of the sidecar config (`start.sh`) | `2` |
 | `AZIZAM_PRISMA_PREFLIGHT_TIMEOUT` | Seconds allowed for Prisma checks and client generation (`start.sh`) | `90` |
-| `DATABASE_URL` | When set, `start.sh` checks Prisma first. It may remove an incomplete Node cache at `PRISMA_NODEENV_DIR`. | unset |
-| `PRISMA_NODEENV_DIR` | Node cache that the Prisma check may repair (`start.sh`) | `$HOME/.cache/prisma-python/nodeenv` |
+| `DATABASE_URL` | When set, `start.sh` checks Prisma first, and installs Node for it when none is on `PATH`. | unset |
+| `PRISMA_HOME_DIR` | Folder for Prisma's query engine (`start.sh`). Kept in the installation, so that emptying a cache cannot stop chat. | `venv/prisma` |
+| `PRISMA_NODEENV_CACHE_DIR` | The Node that Prisma uses when none is on `PATH` (`start.sh`) | `venv/prisma/nodeenv` |
 
 ## Launcher and restart script
 
