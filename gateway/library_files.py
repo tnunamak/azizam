@@ -28,6 +28,7 @@ from gateway.public_failure import PublicFailure
 
 LIBRARY_FILE = "library.json"
 FREE_BYTES_KEPT = 1024 ** 3     # a fetch never takes the last of the disk
+SILENT_S = 30       # after no connection could be made, readers are told so at once for this long
 
 
 class FileAway(PublicFailure):
@@ -62,6 +63,7 @@ class LibraryFiles:
         self._brought: set[str] = set()         # files that the copier fetched for itself: nobody asked for those yet
         self.staying = threading.Lock()     # held while a change of the connection counts on the files that are here
         self.connected: Connected | None = None
+        self._silent: tuple[Connected, float] | None = None     # the storage that could not be reached, and until when
 
     @property
     def folder(self) -> Path:
@@ -79,13 +81,19 @@ class LibraryFiles:
         now = self.connected
         return None if now is None else self.copies.stored_digests(now.library_id).get(digest)
 
-    def bring(self, name: str) -> None:
-        """Put the stored copy back in the folder. Nothing happens when the file is here, or when no copy exists."""
+    def bring(self, name: str, *, somebody_waits: bool = False) -> None:
+        """Put the stored copy back in the folder. Nothing happens when the file is here, or when no copy exists. When
+        ``somebody_waits``, a storage that could not be reached a moment ago is not tried again: each try takes up to 15
+        seconds and a thread, and one page can ask for dozens of files."""
         path = self.folder / name
         with self._fetching[hash(name) % len(self._fetching)]:
             for _ in range(3):      # a newer copy can take this one's place while it is on its way
                 copy, now = self.stored(name), self.connected
-                if copy is None or now is None or path.exists() or self._fetch(now, copy, path):
+                if copy is None or now is None or path.exists():
+                    return
+                if somebody_waits and self._silent is not None and self._silent[0] is now and time.monotonic() < self._silent[1]:
+                    raise FileAway("library_storage_unreachable", 503, retry_after=SILENT_S)
+                if self._fetch(now, copy, path):
                     return
         raise FileAway("library_storage_unreachable", 503, retry_after=5)
 
@@ -168,8 +176,9 @@ class LibraryFiles:
         if found != copy.sha256:
             raise FileAway("library_file_damaged", 502)
 
-    @staticmethod
-    def _failure(now: Connected, exc: StoreError) -> FileAway:
+    def _failure(self, now: Connected, exc: StoreError) -> FileAway:
+        if exc.no_connection:
+            self._silent = (now, time.monotonic() + SILENT_S)
         if exc.code == "wrong_bytes":
             return FileAway("library_file_damaged", 502)
         if exc.code == "not_there":
@@ -244,7 +253,7 @@ def here(path: Path) -> Path:
     seconds: never call this on the event loop. A file that is kept nowhere is left for the caller's own open to refuse."""
     files = _files
     if files is not None and path.parent == files.folder and not files.asked_for(path.name) and files.connected is not None:
-        files.bring(path.name)
+        files.bring(path.name, somebody_waits=True)
     return path
 
 

@@ -15492,6 +15492,9 @@ async def _serve(app: FastAPI):
     # Ownership and history stores must be ready before any worker can write.
     # In particular, do not run cleanup beside an unfinished quarantine.
     await _initialize_stores()
+    # Before anything looks at Library files: one that is only on the owner's storage must not look deleted. So when this
+    # fails, the gateway does not start.
+    await asyncio.to_thread(LIBRARY_STORAGE.open)
     await asyncio.to_thread(_backfill_media_job_makers_at_startup)
     await asyncio.to_thread(_report_session_view_key_problem)
     await asyncio.to_thread(prompt_memory.require_resolvable_periods, admin_path=ADMIN_DB_PATH)
@@ -15608,7 +15611,6 @@ async def _serve(app: FastAPI):
             f"[proxy] Media job store initialized (db={media_jobs.DB_PATH})",
             flush=True,
         )
-        LIBRARY_STORAGE.open()      # first: a file that is only on that storage must not look deleted to anything below
         _recover_media_jobs()
     except Exception as e:  # noqa: BLE001
         print(f"[proxy] Media job store failed to start: {log_scrub.describe_error(e)}", flush=True)
@@ -29868,29 +29870,39 @@ async def gateway_asset_metadata(asset_id: str, request: Request):
          openapi_extra={**SIGNED_THUMBNAIL_OPENAPI, **operation_security.openapi_extra(operation_security.SIGNED_URL)})
 async def assets_thumbnail(asset_id: str, request: Request):
     """Serve a small WebP preview of an asset named by a signed thumbnail URL."""
-    return await asyncio.to_thread(_signed_asset_thumbnail_response, asset_id, request)
+    found = await asyncio.to_thread(_thumbnail_or_source, asset_id, request)
+    if isinstance(found, Response):
+        return found
+    made = await thumbnails.make(found)
+    return await asyncio.to_thread(_thumbnail_response, asset_id, request, made)
 
 
-def _signed_asset_thumbnail_response(asset_id: str, request: Request) -> Response:
-    def refuse(status: int, message: str) -> Response:
-        return Response(
-            content=json.dumps({"error": {"message": message, "type": "invalid_request_error"}}),
-            status_code=status, media_type="application/json",
-        )
+def _no_thumbnail(status: int, message: str) -> Response:
+    return Response(
+        content=json.dumps({"error": {"message": message, "type": "invalid_request_error"}}),
+        status_code=status, media_type="application/json",
+    )
 
+
+def _thumbnail_or_source(asset_id: str, request: Request) -> Response | Path:
+    """The answer, or the file whose preview has to be made first."""
     try:
         expires = int(request.query_params.get("expires", ""))
     except ValueError:
-        return refuse(400, _UNSIGNED_LINK_MESSAGE)
+        return _no_thumbnail(400, _UNSIGNED_LINK_MESSAGE)
     # Only a thumbnail-signed URL passes: a content URL's signature covers md=none|full.
     if not _signed_asset_request_allowed(asset_id, expires, request, thumbnails.THUMB_MODE):
-        return refuse(403, "Invalid or expired signature")
+        return _no_thumbnail(403, "Invalid or expired signature")
     source = asset_cache_path(asset_id)
     if source is None:
-        return refuse(400, "Invalid asset id")
-    made = thumbnails.thumbnail_for(source)
+        return _no_thumbnail(400, "Invalid asset id")
+    made = thumbnails.made_before(source)
+    return source if made is None else _thumbnail_response(asset_id, request, made)
+
+
+def _thumbnail_response(asset_id: str, request: Request, made: Path | None) -> Response:
     if made is None:
-        return refuse(404, "No preview for this asset")
+        return _no_thumbnail(404, "No preview for this asset")
     stat = made.stat()
     etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
     headers = {"Cache-Control": "private, max-age=3600", "ETag": etag}

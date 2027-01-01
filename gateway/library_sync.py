@@ -134,18 +134,29 @@ class LibrarySync:
             raise StoreError("wrong_place")
         if self._manifest is None or self._manifest.of is not now:
             self._manifest = self._read_manifest(now)
+        # Each step is safe without the ones before it. So a storage that takes no more files still loses the deleted ones,
+        # which is what makes room there, and the disk here is still freed.
+        failed: StoreError | None = None
+        for step in (self._copy_files, self._remove_deleted, self._bring_home, self._write_manifest, self._free):
+            try:
+                step(now)
+            except StoreError as exc:
+                failed = failed or exc
+        if failed is not None:
+            raise failed
+        if self._goes_on(now):
+            self.trouble = None
+
+    def _copy_files(self, now: Connected) -> None:
         for copy in self._due(now, "sending"):
             self._send(now, copy)
         for copy in self._new(now):
             self._send(now, copy)
             self._write_manifest(now)
+
+    def _remove_deleted(self, now: Connected) -> None:
         for copy in self._due(now, "retiring"):
             self._remove(now, copy)
-        self._bring_home(now)
-        self._write_manifest(now)
-        self._free(now)
-        if self._goes_on(now):
-            self.trouble = None
 
     def _due(self, now: Connected, state: str) -> Iterator[Copy]:
         """Every row that is due, a batch at a time. Handling a row makes it not due, so this ends."""
@@ -256,18 +267,34 @@ class LibrarySync:
     # ---- deleted files
 
     def _remove(self, now: Connected, copy: Copy) -> None:
-        if self._manifest is None or copy.key in self._manifest.keys:
-            self._write_manifest(now, at_once=True)     # a restore must not look for a file that was deleted
+        # First, for a restore must not look for a file that was deleted. But a full storage can refuse the shorter list too,
+        # and only the delete makes room for it.
+        unlisted = self._unlist(now, copy)
         copies = self._files.copies
         if copy.last_sent_at is not None:
             now.store.delete(copy.key)
             if now.store.stat(copy.key) is not None:
                 copies.failed(copy.key, "other", retry_after=3600)
                 return
+        if not unlisted and not self._unlist(now, copy):
+            # The row stays as long as the list there has the key. Without it, the next start would take the list for the
+            # newer of the two and ask for a restore.
+            copies.failed(copy.key, "full", retry_after=60)
+            return
         if not copies.forget(copy.key):
             # Its last upload may still arrive. The row stays until that is over, and the object is deleted once more then.
             copies.failed(copy.key, None, retry_after=max(copy.last_sent_at + LATE_S - self._clock(), 0) + 60
                           if copy.last_sent_at is not None else 3600)
+
+    def _unlist(self, now: Connected, copy: Copy) -> bool:
+        """Whether the list on the storage is without this copy now."""
+        assert self._manifest is not None
+        if copy.key in self._manifest.keys:
+            try:
+                self._write_manifest(now, at_once=True)
+            except StoreError:
+                return False
+        return True
 
     # ---- files that must be here
 

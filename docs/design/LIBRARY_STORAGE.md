@@ -124,7 +124,8 @@ The transitions are those of the [model](library-storage-tla/README.md), with th
 - **Delete**: when the last claim on a file goes, all its rows become `retiring` in the database first. Then the local
   file and the sidecar go.
 - **Forget**: a `retiring` row leaves the table when the storage says "not there" and its last upload attempt is more
-  than 24 hours old. A late upload can then not leave a deleted file behind.
+  than 24 hours old, and the manifest there is without it. A late upload can then not leave a deleted file behind, and
+  the next start does not take the manifest for newer than this table.
 
 ### 4.3 `library_files.py`
 
@@ -148,6 +149,10 @@ first; size and SHA-256 must match the row; under the Library lock it looks agai
 then renames. If the storage does not answer: `library_storage_unreachable`, 503, "Your storage does not answer, so this
 file cannot be opened now. It is still in your Library."
 
+A storage that is switched off must not hold up the rest of Azizam. When no connection could be made, readers get that
+answer at once for the next 30 seconds; one slow or broken answer does not count. The copier and a restore always try.
+Previews are made on three threads of their own, for a page asks for dozens, and each can have to wait for its file.
+
 If the storage says "no such object": first read `library.json`. If its id is not ours or is missing, this is the wrong
 place, and nothing is concluded about any file. Otherwise the item says "Your storage no longer has this file." Its
 entry stays, and only the owner can remove it.
@@ -165,6 +170,13 @@ cannot read. The second kind is tried again after an hour.
 
 After changes, at most every five minutes, the thread writes `manifest.json`: for each stored file its name, key, hash,
 size, and its sidecar. It holds no prompts and no keys. A retired copy is taken out of the manifest before it is deleted.
+Only when the storage refuses the new manifest (it is full), the delete goes first, for that makes the room. Until the
+manifest is written, a restore would name that file as lost.
+
+A step of a pass that fails does not stop the steps after it: on a full storage, deletes and freeing go on.
+
+A start of the gateway that cannot read which storage is connected fails, before anything looks at Library files. If it
+went on, every file that is away would look deleted.
 
 `python -m gateway.library_restore --address … --bucket … [--folder …] [--region …] [--give-to EMAIL]` on a new
 installation reads the manifest, writes the sidecars and the table rows, takes over the Library id, and checks that the
