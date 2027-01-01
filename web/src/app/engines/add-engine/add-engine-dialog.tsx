@@ -14,8 +14,6 @@ import {
   checkFromError,
   engineFoldersApi,
   engineFoldersKey,
-  hostCommandsApi,
-  hostCommandsKey,
   enginesApi,
   fieldFromError,
   type CheckResult,
@@ -39,11 +37,12 @@ import {
   withTests,
   type TestState,
 } from "../parts/capabilities";
+import { HostCommandsLink, useHostCommandsOff } from "../parts/host-command-notice";
 import { FindingCard } from "../parts/finding-card";
 import { FormField, NativeSelect, Note, Tag, focusFirstInvalid } from "../parts/form";
 import { ModelsBlock, draftsFromCheck, duplicateNames, kindRefusal, modelsBody, type ModelDraft } from "../parts/models-block";
 import { AccessAsk, accessModels } from "../parts/access-answer";
-import { addedMessage, fieldOf, keptOffMessage, looksLikeAddress, trimAddress } from "./draft";
+import { addedMessage, fieldOf, keptOffMessage, looksLikeAddress, recheckedModels, trimAddress } from "./draft";
 import { NetworkTrust, trustPending } from "./network-trust";
 import { ConnectionFields, SummaryLine, type ConnectionDraft, type FieldErrors } from "./step-address";
 import { StepKind } from "./step-kind";
@@ -181,6 +180,11 @@ function Wizard({
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [tests, setTests] = useState<Record<string, TestState>>({});
   const [models, setModels] = useState<ModelDraft[]>([]);
+  const lastCheck = useRef<{ result: CheckResult; connection: string } | null>(null);
+  const abilityChoices = useRef(new Map<string, boolean>());
+  const slotsEdited = useRef(false);
+  const testEpoch = useRef(0);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [createFinding, setCreateFinding] = useState<Finding | null>(null);
@@ -204,13 +208,8 @@ function Wizard({
     // inside the global stale window, keeping typed values and last answer on error.
     refetchOnWindowFocus: "always",
   });
-  const { data: hostCommands } = useQuery({
-    queryKey: hostCommandsKey,
-    queryFn: hostCommandsApi.get,
-    enabled: owner && startsItself,
-    retry: false,
-    refetchOnWindowFocus: "always",
-  });
+  const commandsOff = useHostCommandsOff(owner && startsItself);
+  const noWorkflows = !startsItself && check?.workflows?.offered.length === 0;
   const previewState = useProcessPreview(def, slotValues, owner && startsItself);
 
   const { announce, bodyRef } = useContext(Chrome);
@@ -262,20 +261,31 @@ function Wizard({
   }
 
   function pickKind(d: EngineDefinition) {
+    const changed = d.definition !== def?.definition;
+    if (changed) {
+      const before = lastCheck.current;
+      const changedModels = before && recheckedModels(before.result.models, models, []).dropped;
+      const hasEdits = abilityChoices.current.size > 0 || changedModels || models.some((model) => model.byName)
+        || Object.keys(tests).length > 0 || slotsEdited.current;
+      setDraftNotice(hasEdits ? "Choices for the previous kind were cleared." : null);
+      abilityChoices.current.clear();
+      slotsEdited.current = false;
+      portSearch.current?.abort();
+      testEpoch.current += 1;
+      lastCheck.current = null;
+      setSlotValues({});
+      setSlotErrors({});
+      setCheck(null);
+      setTicked(new Set());
+      setModels([]);
+      setTests({});
+      setAlreadyRuns(false);
+    }
     setDef(d);
     setFinding(null);
     setErrors({});
-    setAlreadyRuns(false);
-    if (d.process_slots) {
-      setSlotValues({});
-      setSlotErrors({});
-      // Azizam starts it, so nothing is checked: what it can do is the definition's own list.
-      setTicked(new Set(d.capabilities.map((c) => c.id)));
-      setStep("slots");
-      suggestPort(d);
-      return;
-    }
-    setStep("address");
+    setStep(d.process_slots && (changed || !alreadyRuns) ? "slots" : "address");
+    if (d.process_slots && changed) suggestPort(d);
   }
 
   /** Switch between the folder Azizam starts an engine from and the address of one that runs. */
@@ -285,7 +295,6 @@ function Wizard({
     setFinding(null);
     setCreateError(null);
     setErrors({});
-    setTicked(new Set(runs ? [] : def.capabilities.map((c) => c.id)));
     setStep(runs ? "address" : "slots");
   }
 
@@ -302,13 +311,33 @@ function Wizard({
     });
   }
 
-  function applyCheck(result: CheckResult, untick = false) {
+  function applyCheck(result: CheckResult, connection: string, untick = false) {
+    const before = lastCheck.current;
+    const nextChoices = new Set(result.capabilities
+      .filter((cap) => abilityChoices.current.get(cap.id) ?? (!untick && cap.ticked)).map((cap) => cap.id));
+    const merged = recheckedModels(before?.result.models ?? [], models, result.models);
+    const available = new Set(merged.models.map((model) => model.id));
+    const caps = new Set(result.capabilities.map((cap) => cap.id));
+    const nextTests = Object.fromEntries(Object.entries(tests).filter(([id, test]) =>
+      before?.connection === connection && caps.has(id) && test.status !== "running"
+      && (test.status !== "done" || !test.result.model || available.has(test.result.model))));
+    const droppedAbilities = [...abilityChoices.current.keys()].filter((id) => !caps.has(id));
+    for (const id of droppedAbilities) abilityChoices.current.delete(id);
+    const dropped = merged.dropped || droppedAbilities.length > 0;
+    const testsDropped = Object.keys(nextTests).length < Object.keys(tests).length;
+    if (dropped || testsDropped) {
+      setDraftNotice([
+        dropped && "Some choices were cleared because the server no longer lists them.",
+        testsDropped && "Earlier tests that no longer apply were cleared. You can run them again.",
+      ].filter(Boolean).join(" "));
+    }
+    lastCheck.current = { result, connection };
     setCheck(result);
     setTrusted(false);
     setTrustError(null);
-    setTicked(new Set(untick ? [] : result.capabilities.filter((c) => c.ticked).map((c) => c.id)));
-    setModels(draftsFromCheck(result.models));
-    setTests({});
+    setTicked(nextChoices);
+    setModels(merged.models);
+    setTests(nextTests);
     setNothingRecognised(untick);
     setFinding(null);
     setRevealed(null);
@@ -338,8 +367,11 @@ function Wizard({
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
+    const values = connectionValues(draft);
+    const connection = JSON.stringify(values);
+    testEpoch.current += 1;
     enginesApi
-      .check({ definition: def.definition, values: connectionValues(draft) }, controller.signal)
+      .check({ definition: def.definition, values }, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
         if (result.outcome === "ok") {
@@ -347,8 +379,8 @@ function Wizard({
           announce(`Check finished: reached the server, ${count} ${count === 1 ? "model" : "models"} found.`);
           if (checkRevealMs > 0) {
             setRevealed(result);
-            revealTimer.current = setTimeout(() => applyCheck(result), checkRevealMs);
-          } else applyCheck(result);
+            revealTimer.current = setTimeout(() => applyCheck(result, connection), checkRevealMs);
+          } else applyCheck(result, connection);
           return;
         }
         setCheck(result);
@@ -391,12 +423,13 @@ function Wizard({
   function addAnyway() {
     if (!check) return;
     setAcknowledged(true);
-    applyCheck(check, finding?.code === "nocap");
+    applyCheck(check, JSON.stringify(connectionValues()), finding?.code === "nocap");
   }
 
   async function runTest(capability: string) {
     if (!def) return;
     if (protocol.dispatch === "protocol") return;
+    const epoch = testEpoch.current;
     setTests((t) => ({ ...t, [capability]: { status: "running" } }));
     const label = def.capabilities.find((c) => c.id === capability)?.label.toLowerCase() ?? "";
     const offered = models.filter((m) => m.on);
@@ -408,18 +441,23 @@ function Wizard({
         capability,
         ...(model ? { model } : {}),
       });
+      if (epoch !== testEpoch.current) return;
       const row = check?.capabilities.find((c) => c.id === capability);
       const tickForYou = result.ok && row?.level === "possible" && !ticked.has(capability);
-      if (tickForYou) setTicked((s) => new Set(s).add(capability));
+      if (tickForYou) {
+        abilityChoices.current.set(capability, true);
+        setTicked((s) => new Set(s).add(capability));
+      }
       setTests((t) => ({ ...t, [capability]: { status: "done", result, tickedForYou: tickForYou } }));
     } catch (error) {
+      if (epoch !== testEpoch.current) return;
       setTests((t) => ({ ...t, [capability]: { status: "error", message: error instanceof Error ? error.message : "" } }));
     }
   }
 
   function tickedLabels(): string[] {
     if (!def) return [];
-    return def.capabilities.filter((c) => ticked.has(c.id)).map((c) => c.label);
+    return def.capabilities.filter((c) => startsItself || ticked.has(c.id)).map((c) => c.label);
   }
 
   function testsBody() {
@@ -437,7 +475,7 @@ function Wizard({
     if (startsItself) {
       body = { definition: def.definition, name: finalName, values: {}, slots: slotsBody(def, slotValues) };
       if (options.acknowledge || acknowledged) body.acknowledge_warnings = true;
-    } else if (options.keepOff) {
+    } else if (options.keepOff || noWorkflows) {
       body = { definition: def.definition, name: finalName, values: allValues(), disabled: true };
       if (protocol.dispatch === "protocol" && tasks.length) body.capabilities = tasks;
       if (options.needKey) body.keep_off_reason = "needkey";
@@ -458,6 +496,7 @@ function Wizard({
         serviceId: serviceId || newServiceId(registry, before, finalName),
         message: protocol.dispatch === "protocol"
           ? `Added “${finalName}”, turned off. The description was validated without contacting the engine. Configure its offerings on the engine page before turning it on.`
+          : noWorkflows ? `Added “${finalName}”, turned off. No workflows can run yet.`
           : options.keepOff ? keptOffMessage(finalName, Boolean(options.needKey)) : addedMessage(finalName, tickedLabels()),
         registry,
       });
@@ -581,8 +620,10 @@ function Wizard({
     <Callout as="div" severity="critical" title="The engine could not be added" meta={createError} />
   );
 
+  const clearedChoices = draftNotice && <Note tone="info" role="status">{draftNotice}</Note>;
+
   if (step === "slots") {
-    const slotsReady = previewState.preview !== undefined && previewState.preview.problems.length === 0 && !previewState.pending;
+    const slotsReady = previewState.preview !== undefined && previewState.preview.problems.length === 0 && !previewState.pending && !previewState.failed;
     return (
       <Frame
         step={2}
@@ -607,24 +648,27 @@ function Wizard({
           />
         }
       >
+        {clearedChoices}
         <StartChoice runs={false} onChange={chooseStart} />
         <StepSlots
           definition={def}
           values={slotValues}
           onChange={(slot, value) => {
+            slotsEdited.current = true;
             setSlotValues((values) => ({ ...values, [slot]: value }));
             setSlotErrors((errors) => ({ ...errors, [slot]: "" }));
           }}
           state={previewState}
           folders={engineFolders?.folders}
-          commandsOff={hostCommands?.enabled === false}
+          commandsOff={commandsOff}
           serverErrors={Object.fromEntries(Object.entries(slotErrors).filter(([, message]) => message))}
           onChangeKind={() => setStep("kind")}
           headingRef={headingRef}
         />
         {errorCallout}
         <p className="text-meta text-muted-foreground">
-          Continue saves nothing. Azizam saves the engine on the last step, and it starts the engine the first time it is needed.
+          Continue saves nothing. Azizam saves the engine on the last step.
+          {commandsOff ? " It can start the engine after you allow it." : " It starts the engine the first time it is needed."}
         </p>
       </Frame>
     );
@@ -769,12 +813,13 @@ function Wizard({
           setAcknowledged(false);
         }} />}
         {protocolError && <p role="alert" className="text-meta text-danger">{protocolError}</p>}
+        {!checking && clearedChoices}
         {!checking && <p className="text-meta text-muted-foreground">{fine}</p>}
       </Frame>
     );
   }
 
-  const noneTicked = ticked.size === 0;
+  const noneTicked = !startsItself && ticked.size === 0;
   const waitingForTrust = trustPending(check?.remote, trusted);
   const addNowButton = (disabled: boolean) => (
     <Button type="button" variant="outline" size="md" disabled={disabled || creating || waitingForTrust} onClick={addNow}>
@@ -794,10 +839,12 @@ function Wizard({
             left={<BackButton onClick={back} />}
             right={
               <>
-                {noneTicked ? keepOffButton() : addNowButton(false)}
-                <Button type="button" size="md" disabled={noneTicked || waitingForTrust} onClick={next}>
-                  Continue
-                </Button>
+                {noneTicked || noWorkflows ? keepOffButton() : addNowButton(false)}
+                {!noWorkflows && (
+                  <Button type="button" size="md" disabled={noneTicked || waitingForTrust} onClick={next}>
+                    Continue
+                  </Button>
+                )}
               </>
             }
           />
@@ -808,11 +855,14 @@ function Wizard({
             What this server can do
           </h3>
           <p className="text-meta text-muted-foreground mt-0.5">
-            Azizam looked at the server. Tick what you want to use. Review the selected abilities. They become available when you
-            add the engine.
+            {noWorkflows
+              ? "You can add this engine and leave it off until a workflow can run."
+              : "Azizam looked at the server. Tick what you want to use. Review the selected abilities. They become available when you add the engine."}
           </p>
         </div>
         {errorCallout}
+        {clearedChoices}
+        {noWorkflows && <Note tone="warn" role="status">No workflows can run yet.</Note>}
         {nothingRecognised ? (
           <Note tone="warn" role="status">
             Azizam could not tell what this server can do. Tick what you know it can do, then run a real test.
@@ -837,34 +887,39 @@ function Wizard({
             }}
           />
         )}
-        <CapabilityList
-          rows={rows}
-          ticked={ticked}
-          onTick={(id, on) =>
-            setTicked((s) => {
-              const n = new Set(s);
-              if (on) n.add(id);
-              else n.delete(id);
-              return n;
-            })
-          }
-          tests={tests}
-          onTest={(id) => void runTest(id)}
-          testNote={DRAFT_TEST_NOTE}
-        />
-        {noneTicked && (
-          <Note tone="warn" role="status">
-            Nothing is turned on. Tick at least one thing this engine does, or add it turned off.
-          </Note>
+        {!noWorkflows && (
+          <>
+            <CapabilityList
+              rows={rows}
+              ticked={ticked}
+              onTick={(id, on) => {
+                abilityChoices.current.set(id, on);
+                setTicked((s) => {
+                  const n = new Set(s);
+                  if (on) n.add(id);
+                  else n.delete(id);
+                  return n;
+                });
+              }}
+              tests={tests}
+              onTest={(id) => void runTest(id)}
+              testNote={DRAFT_TEST_NOTE}
+            />
+            {noneTicked && (
+              <Note tone="warn" role="status">
+                Nothing is turned on. Tick at least one thing this engine does, or add it turned off.
+              </Note>
+            )}
+            <p className="text-meta text-muted-foreground">
+              A real test sends one tiny request from the gateway’s computer, using the values on this screen. Nothing is saved, and it
+              does not show in Activity. It can take a few seconds if the server has to load a model.
+            </p>
+            <CapabilityLegend />
+            <p className="text-meta text-muted-foreground">
+              In a hurry? “Add engine now” adds what is ticked, every model the server listed, and the name “{suggested}”.
+            </p>
+          </>
         )}
-        <p className="text-meta text-muted-foreground">
-          A real test sends one tiny request from the gateway’s computer, using the values on this screen. Nothing is saved, and it
-          does not show in Activity. It can take a few seconds if the server has to load a model.
-        </p>
-        <CapabilityLegend />
-        <p className="text-meta text-muted-foreground">
-          In a hurry? “Add engine now” adds what is ticked, every model the server listed, and the name “{suggested}”.
-        </p>
       </Frame>
     );
   }
@@ -982,6 +1037,11 @@ function Wizard({
         />
       )}
       {errorCallout}
+      {startsItself && commandsOff && (
+        <Note tone="warn" role="status">
+          The engine will be on, but Azizam may not start programs yet. <HostCommandsLink newTab />.
+        </Note>
+      )}
       <FormField
         label="Name"
         required
@@ -1011,7 +1071,7 @@ function Wizard({
         </dl>
       </div>
       <AccessAsk
-        capabilities={def.capabilities.filter((c) => ticked.has(c.id)).map((c) => c.id)}
+        capabilities={def.capabilities.filter((c) => startsItself || ticked.has(c.id)).map((c) => c.id)}
         models={accessModels(models, def.capabilities)}
         newTab
       />

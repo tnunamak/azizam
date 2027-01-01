@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api, ApiError, queryKeys, type ServiceRegistry, type StatusPayload } from "@/lib/api";
 import { modesApi } from "@/lib/engine-modes";
-import { enginesApi } from "@/lib/engines-api";
+import { enginesApi, hostCommandsApi, hostCommandsKey } from "@/lib/engines-api";
 import { definitions, engineView } from "./__fixtures__/test-utils";
 import Page from "./page";
 
@@ -388,4 +388,54 @@ it("removes an engine through the existing API with the documented request", asy
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("shows live state without touching an unsaved name on an engine Azizam starts", async () => {
+  const user = userEvent.setup();
+  search.value = "engine=chat";
+  const process = { driver: "process" };
+  const view = engineView({ check: { status: "not_started" }, record: { process } });
+  const read = vi.spyOn(enginesApi, "view").mockResolvedValue(view);
+  vi.spyOn(enginesApi, "definitions").mockResolvedValue(definitions);
+  vi.spyOn(hostCommandsApi, "get").mockResolvedValue({ enabled: true, revision: "1" });
+  const live = structuredClone(status);
+  live.current_health!.services[0].observation = "idle";
+  const { client } = mount({ status: live });
+  const name = await screen.findByLabelText("Name");
+  expect(screen.getByTestId("engine-health")).toHaveTextContent("Ready to start");
+  expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+  await enter(user, name, "Unsaved name");
+
+  for (const [observation, label] of [["starting", "Starting"], ["up", "Ready"]]) {
+    // Each poll returns a new response, leaving the cached one intact.
+    const next = structuredClone(live);
+    next.current_health!.services[0].observation = observation;
+    vi.mocked(api.status).mockResolvedValue(next);
+    await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.status }); });
+    await waitFor(() => expect(screen.getByTestId("engine-health")).toHaveTextContent(label));
+    expect(screen.getByLabelText("Name")).toHaveValue("Unsaved name");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  }
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("links to Settings on the list and record while an on-demand engine cannot start", async () => {
+  const commands = vi.spyOn(hostCommandsApi, "get").mockResolvedValue({ enabled: false, revision: "1" });
+  const process = { driver: "process" };
+  const owned = { ...registry, services: { ...registry.services, chat: { ...registry.services.chat, process } } };
+  const list = mount({ registry: owned });
+  const link = await screen.findByRole("link", { name: /Computer commands/ });
+  expect(link).toHaveAttribute("href", "/settings#computer-commands");
+  expect(engineRow("Local chat engine")).toHaveTextContent(/It is on, but Azizam may not start programs yet/);
+  cleanup();
+  list.client.clear();
+
+  search.value = "engine=chat";
+  vi.spyOn(enginesApi, "definitions").mockResolvedValue(definitions);
+  vi.spyOn(enginesApi, "view").mockResolvedValue(engineView({ record: { process } }));
+  const { client } = mount({ registry: owned });
+  expect(await screen.findByRole("link", { name: /Computer commands/ })).toHaveAttribute("href", "/settings#computer-commands");
+  commands.mockResolvedValue({ enabled: true, revision: "2" });
+  await act(async () => { await client.invalidateQueries({ queryKey: hostCommandsKey }); });
+  await waitFor(() => expect(screen.queryByRole("link", { name: /Computer commands/ })).toBeNull());
 });

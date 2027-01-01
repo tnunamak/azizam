@@ -3,7 +3,8 @@
  * address arithmetic behind "Azizam will call …", times, lists, and the
  * sentences that say what happened after an add.
  */
-import type { EngineDefinition, EngineField, EngineValues } from "@/lib/engines-api";
+import { draftsFromCheck, type ModelDraft } from "../parts/models-block";
+import type { CheckResult, EngineDefinition, EngineField, EngineValues } from "@/lib/engines-api";
 
 export function trimAddress(address: string): string {
   return String(address || "").trim().replace(/\/+$/, "");
@@ -64,4 +65,29 @@ export function keptOffMessage(name: string, needKey: boolean): string {
   return needKey
     ? `Added “${name}”, turned off. The server needs a key, and only the owner can add one. Ask the owner, then turn the engine on.`
     : `Added “${name}”, turned off. Azizam has not checked the server yet. ${checkedWhen(false)}`;
+}
+
+function modelEdits(model: ModelDraft, before: ModelDraft | undefined): Partial<ModelDraft> {
+  return {
+    ...(!model.suggestedName && { public_name: model.public_name, suggestedName: false }),
+    ...(model.context_window !== before?.context_window && { context_window: model.context_window, reportedWindow: false }),
+    ...(model.kind !== before?.kind && { kind: model.kind }),
+    ...(model.on !== before?.on && { on: model.on }),
+    ...(JSON.stringify(model.levels) !== JSON.stringify(before?.levels) && { levels: model.levels }),
+    ...(model.byName && { byName: true }),
+  };
+}
+
+export function recheckedModels(previous: CheckResult["models"], drafts: ModelDraft[], detected: CheckResult["models"]) {
+  const before = new Map(draftsFromCheck(previous).map((model) => [model.id, model]));
+  const edits = new Map(drafts.map((model) => [model.id, modelEdits(model, before.get(model.id))]));
+  const next = draftsFromCheck(detected);
+  const ids = new Set(next.map((model) => model.id));
+  return {
+    models: [
+      ...next.map((model) => ({ ...model, ...edits.get(model.id) })),
+      ...drafts.filter((model) => model.byName && !ids.has(model.id)),
+    ],
+    dropped: drafts.some((model) => !model.byName && !ids.has(model.id) && Object.keys(edits.get(model.id) ?? {}).length > 0),
+  };
 }

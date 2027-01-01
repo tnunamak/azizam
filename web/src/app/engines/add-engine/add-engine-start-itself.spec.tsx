@@ -117,6 +117,40 @@ describe("an engine Azizam starts", () => {
     expect(within(dialog).getByRole("button", { name: "Continue" })).toBeEnabled();
   });
 
+  it("retries a failed preview without changing the folder or port", async () => {
+    let failed = false;
+    vi.mocked(enginesApi.processPreview).mockImplementation(async (body) => {
+      if (body.slots.folder === INSTALL && !failed) {
+        failed = true;
+        throw new Error("Preview unavailable");
+      }
+      return dryRun(body);
+    });
+    const user = userEvent.setup();
+    mount();
+    const dialog = within(await openSlots(user));
+    await waitFor(() => expect(dialog.getByLabelText(/^Port/)).toHaveValue("8101"));
+    await user.type(dialog.getByLabelText(/^Folder/), INSTALL);
+    const retry = await dialog.findByRole("button", { name: "Try again" });
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await user.click(retry);
+    expect(await dialog.findByTestId("process-preview")).toHaveTextContent(COMMAND.join(" "));
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
+
+  it("keeps the folder and port when the same kind is picked again", async () => {
+    const user = userEvent.setup();
+    mount();
+    const dialog = within(await openSlots(user));
+    await user.type(dialog.getByLabelText(/^Folder/), INSTALL);
+    await user.clear(dialog.getByLabelText(/^Port/));
+    await user.type(dialog.getByLabelText(/^Port/), "8112");
+    await user.click(dialog.getByRole("button", { name: "Change kind" }));
+    await openSlots(user);
+    expect(dialog.getByLabelText(/^Folder/)).toHaveValue(INSTALL);
+    expect(dialog.getByLabelText(/^Port/)).toHaveValue("8112");
+  });
+
   it("puts each refusal next to its own slot and keeps Continue off", async () => {
     const user = userEvent.setup();
     mount();
@@ -219,6 +253,15 @@ describe("an engine Azizam starts", () => {
     const dialog = await openSlots(user);
     expect(await within(dialog).findByText(/could not start this engine/)).toBeVisible();
     expect(within(dialog).getByRole("link", { name: /under Computer commands/ })).toHaveAttribute("href", expect.stringContaining("/settings"));
+    const create = vi.spyOn(enginesApi, "create").mockResolvedValue({ registry: { services: {} } as never, serviceId: "studio" });
+    await waitFor(() => expect(within(dialog).getByLabelText(/^Port/)).toHaveValue("8101"));
+    await user.type(within(dialog).getByLabelText(/^Folder/), INSTALL);
+    await within(dialog).findByTestId("process-preview");
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    expect(within(dialog).getByRole("link", { name: /Computer commands/ })).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Add engine" }));
+    expect(create.mock.calls[0][0].disabled).toBeUndefined();
+    expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/It is on/) }));
   });
 
   it("counts the workflows a running engine can run and names what the others lack", async () => {
@@ -239,6 +282,12 @@ describe("an engine Azizam starts", () => {
     await user.click(within(dialog).getByRole("button", { name: "Continue" }));
     expect(await within(dialog).findByText(/It can run 0 of the 1 workflows/)).toBeVisible();
     expect(within(dialog).getByText(/draw\.safetensors/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/No workflows can run yet/)).toBeVisible();
+    expect(within(dialog).queryByText(/Add a model by name/)).toBeNull();
+    const create = vi.spyOn(enginesApi, "create").mockResolvedValue({ registry: { services: {} } as never, serviceId: "studio" });
+    await user.click(within(dialog).getByRole("button", { name: "Add but keep off" }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ disabled: true }));
+    expect(onAdded).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/turned off.*No workflows can run yet/) }));
   });
 
   it("does not offer the kind to anyone but the owner", async () => {

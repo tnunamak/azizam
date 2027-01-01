@@ -199,6 +199,20 @@ def test_set_model_is_remembered_per_key_and_validated(env):
     assert bad.status_code == 422 and "unknown model" in bad.json()["detail"][0]["msg"]
     other = env.client.post("/sdapi/v1/options", json={"samples_format": "jpg"}, headers=H)
     assert other.status_code == 422 and "cannot be changed" in other.json()["detail"][0]["msg"]
+    env.deps.catalog = lambda: []
+    assert env.client.get("/sdapi/v1/options", headers=H).json()["sd_model_checkpoint"] is None
+
+    env.deps.catalog = lambda: [KREA, MOSS]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(a1111_api, "discovery_allows", lambda identity, request: request.workflow == KREA["id"])
+        assert env.client.get("/sdapi/v1/options", headers=H).json()["sd_model_checkpoint"] == "image"
+        hidden = env.client.post("/sdapi/v1/options", json={"sd_model_checkpoint": "moss"}, headers=H)
+        unknown = env.client.post("/sdapi/v1/options", json={"sd_model_checkpoint": "sd15"}, headers=H)
+        assert hidden.status_code == unknown.status_code == 422
+        assert hidden.json() == unknown.json()
+        reply = env.client.post("/sdapi/v1/txt2img", json={"prompt": "x"}, headers=H)
+        assert reply.status_code == 200
+        assert json.loads(reply.json()["info"])["sd_model_name"] == "krea"
 
 
 def test_samplers_schedulers_upscalers_and_vae_have_the_shapes_sillytavern_reads(env):
@@ -214,6 +228,7 @@ def test_samplers_schedulers_upscalers_and_vae_have_the_shapes_sillytavern_reads
 def test_progress_is_idle_when_nothing_runs(env):
     body = env.client.get("/sdapi/v1/progress", headers=H).json()
     assert body["progress"] == 0.0 and body["state"]["job_count"] == 0
+    assert body["textinfo"] is None
 
 
 # ------------------------------------------------------------------ txt2img
@@ -258,6 +273,22 @@ def test_a_model_that_uses_the_knobs_receives_them(env):
     assert ext["sampler"] == "euler_ancestral" and ext["scheduler"] == "karras" and ext["guidance"] == 7.0
     assert ext["negative_prompt"] == "bad quality"
     assert "x-azizam-ignored-params" not in resp.headers
+
+    other = _gen("other", [], {
+        **MOSS["inputs"]["properties"],
+        "sampler": {"type": "string", "enum": ["dpmpp_2m"]},
+        "scheduler": {"type": "string", "enum": ["simple"]},
+    })
+    env.deps.catalog = lambda: [KREA, MOSS, other]
+    assert "Euler a" in [item["name"] for item in env.client.get("/sdapi/v1/samplers", headers=H).json()]
+    assert "karras" in [item["name"] for item in env.client.get("/sdapi/v1/schedulers", headers=H).json()]
+    resp = env.client.post("/sdapi/v1/txt2img", json={
+        **ST_PAYLOAD, "model": "other", "sampler_name": "Euler a", "scheduler": "karras",
+    }, headers=H)
+    assert resp.status_code == 200
+    ext = env.core.calls[-1][2]["json"]["extensions"]["com.azizam.workflow"]
+    assert "sampler" not in ext and "scheduler" not in ext
+    assert set(resp.headers["x-azizam-ignored-params"].split(",")) == {"sampler_name", "scheduler"}
 
 
 def test_steps_over_the_model_limit_are_clamped_and_say_so(env):
@@ -379,6 +410,7 @@ def test_interrupt_cancels_the_running_request_and_answers_like_a1111():
             await started.wait()
             progress = (await http.get("/sdapi/v1/progress")).json()
             assert progress["state"]["job_count"] == 1
+            assert progress["progress"] == 0.0 and progress["textinfo"] == "Working…"
             await http.post("/sdapi/v1/interrupt")
             return await pending
 
@@ -496,7 +528,7 @@ def _interrupt_between_callers(owner_a, owner_b, *, deny_b=False):
             if key not in owners:
                 return JSONResponse({"error": {"message": "Invalid API key."}}, status_code=401)
             # Like the proxy's AuthContext: an identity carrying the credential hash.
-            return SimpleNamespace(owner=owners[key], identity=SimpleNamespace(key_hash=f"hash-{key[-1]}"))
+            return SimpleNamespace(owner=owners[key], identity=identity(key_hash=f"hash-{key[-1]}"))
 
         async def slow_call(request, method, path, **kwargs):
             key = request.headers["authorization"]

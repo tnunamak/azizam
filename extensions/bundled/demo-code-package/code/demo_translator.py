@@ -2,7 +2,8 @@
 
 
 def request_to_canonical(body: dict) -> dict:
-    return {"model": body.get("model", "default"), "messages": body.get("messages", [])}
+    messages = body.get("messages", [])
+    return {"model": body.get("model", "default"), "messages": list(messages) if isinstance(messages, list) else messages}
 
 
 def response_from_canonical(body: dict) -> dict:

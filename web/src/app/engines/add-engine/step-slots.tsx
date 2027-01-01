@@ -5,6 +5,7 @@ import type { RefObject } from "react";
 import { Check } from "lucide-react";
 import type { EngineDefinition, ProcessProblem } from "@/lib/engines-api";
 import { Input } from "@/components/ui/input";
+import { HostCommandsLink } from "../parts/host-command-notice";
 import { FormField, LinkButton, Note } from "../parts/form";
 import { problemText, slotLabel, type PreviewState, type SlotValues } from "./process-slots";
 
@@ -48,7 +49,7 @@ export function StepSlots({
       (problem) => problem.slot === name && problem.code !== "missing_slot" && !(noFolders && problem.code === "no_folders"),
     );
   const general = problems.filter((problem) => problem.slot === "" || !definition.process_slots?.[problem.slot]);
-  const ready = state.preview !== undefined && problems.length === 0 && !state.pending;
+  const ready = state.preview !== undefined && problems.length === 0 && !state.pending && !state.failed;
   return (
     <div className="flex flex-col gap-4">
       <div>
@@ -69,10 +70,7 @@ export function StepSlots({
       {commandsOff && (
         <Note tone="warn" role="status">
           Azizam may not start programs on this computer yet, so it could not start this engine.{" "}
-          <Link href="/settings#computer-commands" target="_blank" className="text-link underline-offset-4 hover:underline">
-            Allow it in Settings, under Computer commands
-          </Link>
-          .
+          <HostCommandsLink newTab />.
         </Note>
       )}
       {noFolders && (
@@ -114,7 +112,8 @@ export function StepSlots({
       )}
       {state.failed && (
         <Note tone="warn" role="alert">
-          Azizam could not work out the command. Try again in a moment.
+          Azizam could not work out the command.{" "}
+          <LinkButton onClick={state.retry} disabled={state.pending}>Try again</LinkButton>
         </Note>
       )}
       <div className="bg-card rounded-panel border p-4" aria-live="polite">
@@ -132,9 +131,11 @@ export function StepSlots({
           <p className="text-meta text-muted-foreground mt-1">
             {state.pending
               ? "Working it out…"
-              : problems.length > 0
-                ? "Fix what is marked above to see the command."
-                : "Fill in the values above to see the command."}
+              : state.failed
+                ? "The command is unavailable."
+                : problems.length > 0
+                  ? "Fix what is marked above to see the command."
+                  : "Fill in the values above to see the command."}
           </p>
         )}
       </div>
