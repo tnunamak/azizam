@@ -157,11 +157,38 @@ describe("where files are kept", () => {
     expect(submit).toBeEnabled();
   });
 
-  it("tests and connects, sending the revision and clearing the keys", async () => {
+  it("keeps the form after a refusal, then connects, sends the revision and clears the keys", async () => {
+    const accepted = put;
+    put = () =>
+      Response.json(
+        {
+          error: {
+            code: "library_storage_refused",
+            message: "The storage refused those keys.",
+          },
+        },
+        { status: 502 },
+      );
     const user = userEvent.setup();
     const { container } = mount();
-    await openForm(user);
+    const dialog = await openForm(user);
     await fillForm(user);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Test and connect" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The storage refused those keys.",
+    );
+    expect(within(dialog).getByLabelText(/^Address/)).toHaveValue(
+      "https://s3.example.com",
+    );
+    expect(within(dialog).getByLabelText(/^Secret key/)).toHaveValue(
+      "secret-1",
+    );
+    expect(mocks.success).not.toHaveBeenCalled();
+
+    sent = [];
+    put = accepted;
     await user.click(screen.getByRole("button", { name: "Test and connect" }));
 
     expect(await screen.findByText("All files copied")).toBeVisible();
@@ -194,37 +221,8 @@ describe("where files are kept", () => {
     expect(screen.getByLabelText(/^Secret key/)).toHaveValue("");
   });
 
-  it("shows a refusal next to the form and keeps what was typed", async () => {
-    put = () =>
-      Response.json(
-        {
-          error: {
-            code: "library_storage_refused",
-            message: "The storage refused those keys.",
-          },
-        },
-        { status: 502 },
-      );
-    const user = userEvent.setup();
-    mount();
-    const dialog = await openForm(user);
-    await fillForm(user);
-    await user.click(
-      within(dialog).getByRole("button", { name: "Test and connect" }),
-    );
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "The storage refused those keys.",
-    );
-    expect(within(dialog).getByLabelText(/^Address/)).toHaveValue(
-      "https://s3.example.com",
-    );
-    expect(within(dialog).getByLabelText(/^Secret key/)).toHaveValue(
-      "secret-1",
-    );
-    expect(mocks.success).not.toHaveBeenCalled();
-  });
-
-  it("shows work left with a progress bar", async () => {
+  it("shows work left, trouble, and why it cannot be disconnected", async () => {
+    // work left, with a progress bar
     current = view(
       connected({
         copied: { files: 5169, bytes: 41_000_000_000 },
@@ -239,9 +237,9 @@ describe("where files are kept", () => {
       name: "Copying files to your storage",
     });
     expect(bar).toHaveAttribute("aria-valuenow", "93");
-  });
+    cleanup();
 
-  it("shows the server's message, since when, and that new files are safe", async () => {
+    // the server's message, since when, and that new files are safe
     const since = new Date();
     since.setHours(14, 10, 0, 0);
     current = view(
@@ -268,54 +266,9 @@ describe("where files are kept", () => {
     expect(
       screen.getByText("1 file is damaged and is not copied."),
     ).toBeVisible();
-  });
+    cleanup();
 
-  it("sends the revision the person saw, also when the list refreshes behind the question", async () => {
-    current = view(connected());
-    const user = userEvent.setup();
-    const { client } = mount();
-    await user.click(
-      await screen.findByRole("button", { name: "Disconnect" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    current = view(connected({ bucket: "chosen-elsewhere" }), "8");
-    await client.refetchQueries();
-    await user.click(
-      within(dialog).getByRole("button", { name: "Disconnect" }),
-    );
-    await waitFor(() =>
-      expect(sent.some((call) => call.method === "DELETE")).toBe(true),
-    );
-    expect(
-      sent.find((call) => call.method === "DELETE")!.headers.get("If-Match"),
-    ).toBe("7");
-  });
-
-  it("disconnects only after asking, and says nothing is deleted", async () => {
-    current = view(connected());
-    const user = userEvent.setup();
-    mount();
-    await user.click(
-      await screen.findByRole("button", { name: "Disconnect" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByText(
-        "Azizam stops copying files to this storage. Nothing is deleted here or there.",
-      ),
-    ).toBeVisible();
-    await user.click(
-      within(dialog).getByRole("button", { name: "Disconnect" }),
-    );
-    expect(
-      await screen.findByRole("button", { name: "Connect" }),
-    ).toBeVisible();
-    const request = sent.find((call) => call.method === "DELETE")!;
-    expect(request.headers.get("If-Match")).toBe("7");
-    expect(mocks.success).toHaveBeenCalledWith("Storage disconnected.");
-  });
-
-  it("will not disconnect while files are only on the storage", async () => {
+    // no disconnect while files are only on the storage
     current = view(
       connected({ only_there: { files: 12, bytes: 300_000_000 } }),
     );
@@ -327,6 +280,33 @@ describe("where files are kept", () => {
       "aria-describedby",
       "library-storage-only-there",
     );
+  });
+
+  it("disconnects only after asking, says nothing is deleted, and sends the revision the person saw", async () => {
+    current = view(connected());
+    const user = userEvent.setup();
+    const { client } = mount();
+    await user.click(
+      await screen.findByRole("button", { name: "Disconnect" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        "Azizam stops copying files to this storage. Nothing is deleted here or there.",
+      ),
+    ).toBeVisible();
+    // the list refreshes behind the question
+    current = view(connected({ bucket: "chosen-elsewhere" }), "8");
+    await client.refetchQueries();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Disconnect" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Connect" }),
+    ).toBeVisible();
+    const request = sent.find((call) => call.method === "DELETE")!;
+    expect(request.headers.get("If-Match")).toBe("7");
+    expect(mocks.success).toHaveBeenCalledWith("Storage disconnected.");
   });
 
   it("is not shown to a member, who never asks the gateway for it", async () => {

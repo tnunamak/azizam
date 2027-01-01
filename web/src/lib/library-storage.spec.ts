@@ -46,7 +46,8 @@ const view = (connected: ConnectedLibraryStorage | null): LibraryStorageView => 
 });
 
 describe("library storage words", () => {
-  it("reads sizes the way a bucket shows them", () => {
+  it("says sizes, work left, trouble and times in plain words", () => {
+    // reads sizes the way a bucket shows them
     expect(formatStorageBytes(0)).toBe("0 B");
     expect(formatStorageBytes(512)).toBe("512 B");
     expect(formatStorageBytes(44_000_000_000)).toBe("44 GB");
@@ -54,17 +55,15 @@ describe("library storage words", () => {
     expect(formatStorageBytes(1_500_000)).toBe("1.5 MB");
     expect(formatStorageBytes(412_000_000)).toBe("412 MB");
     expect(formatStorageBytes(2_400_000_000_000)).toBe("2.4 TB");
-  });
 
-  it("counts files with their size", () => {
+    // counts files with their size
     expect(fileCount(1)).toBe("1 file");
     expect(fileCount(5581)).toBe("5,581 files");
     expect(filesAndSize({ files: 5581, bytes: 44_000_000_000 })).toBe(
       "5,581 files, 44 GB",
     );
-  });
 
-  it("says all copied, work left, or the server's own sentence", () => {
+    // says all copied, work left, or the server's own sentence
     expect(storageHeadline(storage())).toBe("All files copied");
     expect(
       storageHeadline(
@@ -82,9 +81,8 @@ describe("library storage words", () => {
     expect(storageHeadline(storage({ state: "refused" }))).toBe(
       "Your storage is not answering.",
     );
-  });
 
-  it("knows when work is left and how far along it is", () => {
+    // knows when work is left and how far along it is
     expect(hasWorkLeft(storage())).toBe(false);
     expect(hasWorkLeft(null)).toBe(false);
     const copying = storage({
@@ -94,9 +92,8 @@ describe("library storage words", () => {
     expect(hasWorkLeft(copying)).toBe(true);
     expect(copyProgressPercent(copying)).toBe(75);
     expect(copyProgressPercent(storage())).toBe(100);
-  });
 
-  it("asks again in 5 seconds while copying, else in a minute", () => {
+    // asks again in 5 seconds while copying, else in a minute
     expect(pollIntervalMs(view(null))).toBe(60_000);
     expect(pollIntervalMs(view(storage()))).toBe(60_000);
     expect(
@@ -105,9 +102,8 @@ describe("library storage words", () => {
       ),
     ).toBe(5_000);
     expect(pollIntervalMs(undefined)).toBe(60_000);
-  });
 
-  it("names when it stopped answering, with the date when it is not today", () => {
+    // names when it stopped answering, with the date when it is not today
     const now = new Date(2026, 11, 31, 15, 0).getTime();
     const today = new Date(2026, 11, 31, 14, 10).getTime() / 1000;
     const yesterday = new Date(2026, 11, 30, 14, 10).getTime() / 1000;
@@ -116,9 +112,8 @@ describe("library storage words", () => {
     expect(sinceSentence(yesterday, now)).toBe("Since Dec 30, 2:10 PM");
     expect(sinceSentence(lastYear, now)).toBe("Since Dec 30, 2025, 2:10 PM");
     expect(sinceSentence(null, now)).toBeNull();
-  });
 
-  it("says which files stay only here, and why disconnect waits", () => {
+    // says which files stay only here, and why disconnect waits
     expect(tooLargeSentence(0)).toBeNull();
     expect(tooLargeSentence(1)).toBe(
       "1 file is too large to copy and stays only on this computer.",
@@ -130,7 +125,8 @@ describe("library storage words", () => {
     expect(onlyThereSentence(12)).toBe("12 files are only on this storage.");
   });
 
-  it("opens Change keys with everything but the keys", () => {
+  it("fills and sends the form, and shows a refusal as it is", () => {
+    // opens Change keys with everything but the keys
     expect(formFromStorage(storage())).toEqual({
       address: "https://s3.example.com",
       bucket: "azizam",
@@ -139,9 +135,8 @@ describe("library storage words", () => {
       accessKey: "",
       secretKey: "",
     });
-  });
 
-  it("waits for address, bucket and both keys, folder and region optional", () => {
+    // waits for address, bucket and both keys, folder and region optional
     expect(formReady(EMPTY_FORM)).toBe(false);
     const filled = {
       ...EMPTY_FORM,
@@ -160,9 +155,8 @@ describe("library storage words", () => {
       access_key_id: "key",
       secret_access_key: "secret",
     });
-  });
 
-  it("shows the gateway's refusal sentence as it is", () => {
+    // shows the gateway's refusal sentence as it is
     expect(
       refusalSentence(
         new ApiError(
