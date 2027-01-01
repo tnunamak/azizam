@@ -43,6 +43,8 @@
       "join": {
         "skip_frames": 4,
         "shared_frames": 4,
+        "most_cut_frames": 12,
+        "join_limit": 4,
         "even_sound_db": 6,
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
       }
@@ -90,6 +92,8 @@
       "join": {
         "shared_frames": 4,
         "even_sound_db": 6,
+        "most_cut_frames": 24,
+        "join_limit": 4,
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
       }
     },

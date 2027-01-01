@@ -97,9 +97,17 @@ Without `offer` in its config the service offers `still-minute` only. The others
      no usable try at all;
    - with a sound: the try with the fewest soft faults is used, and the report names it. If all tries have a hard fault, the
      job fails in plain words, keeps the good clips, and the same request goes on from there.
-7. **Join.** Neighbours overlap by 4 frames and are blended there; both rest on the picture. A clip's own sound is blended over the
-   same 4 frames, so sound and picture stay together, after each clip's loudness moved at most 6 dB towards the middle one. A given
-   sound is laid over the whole untouched, and the picture ends half a second after it. A clip without sound gets silence. More than
+7. **Join.** Neighbours overlap by 4 frames and are blended there; both rest on the picture. Without a given sound, that rest is
+   measured first (`engines/long_video_joins.py`): the frames at the end of one clip and the start of the next that have hardly moved
+   from the picture and hardly move from frame to frame, where "hardly" is read from the clip's own noise, so slow wind or water in
+   the background is not the subject moving and does not hide a rest. Resting frames are then cut, at most `most_cut_frames` from each
+   side (12 for `still-minute`, 24 for `still-minute-fine`), and only while the frames that meet, and every pair the blend shows, are
+   no farther apart than `join_limit` times the usual step inside a clip; the movement itself is never cut into, and when that cannot
+   be shown nothing is cut. The number of clips is planned counting those cuts, so the ordered length is still reached, which can mean
+   a few clips more; those the length turns out not to need are left out at the end, a repeat or a faulty one first. The report of a job says at each join how long the rest was before and after. A clip's own sound is cut with its picture
+   and blended over the same 4 frames, so sound and picture stay together, after each clip's loudness moved at most 6 dB towards the
+   middle one. A given sound is laid over the whole untouched, nothing is cut there because its length must not change, and the picture
+   ends half a second after it. A clip without sound gets silence. More than
    12 clips are joined in groups first, without loss, so that memory does not grow with the length.
    An engine that is away, full or stopped says nothing about a clip: the service waits, up to six hours, and uses no try. Waiting
    behind other people's work does not count against a clip either. If Azizam itself restarts, the next one follows the same job.
@@ -212,8 +220,11 @@ person, one judge who looked at stills across the whole film; it says nothing ye
 
 Open:
 
-1. Does the stop at every join disturb people? If so: movements that never quite end (wind, water, breathing), then an end picture
-   held less strongly (`last_frame_strength` 0.3 instead of 1; the published advice for more movement).
+1. Does the stop at every join still disturb people, now that the resting frames at a join are measured and cut as far as the
+   frames that meet allow (step 7 above), with the rest before and after in the report of each job? That has not been seen on a real
+   film yet: the first film made this way, looked at across its joins, settles whether the beat is gone, whether a join jumps, and
+   whether `most_cut_frames` and `join_limit` are set right. If a stop is still seen: movements that never quite end (wind, water,
+   breathing), then an end picture held less strongly (`last_frame_strength` 0.3 instead of 1; the published advice for more movement).
 2. Do 243 frames of H3 fit, and how long do they take?
 3. With a sound: do the lips follow with LTX 2.5? If not, InfiniteTalk.
 
