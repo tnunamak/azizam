@@ -363,6 +363,28 @@ def test_the_shadow_records_what_it_would_do_and_does_nothing(held, others, impa
     assert cards.asked == []
 
 
+def test_the_rule_can_decide_for_one_engine_and_only_watch_the_others() -> None:
+    cards = Cards(PICTURES, DECISIONS, MESH)
+    cards.only, cards.queue = ["pictures"], ["running"]
+
+    async def go():
+        mesh = await cards.rules.enter(MESH)
+        picture = asyncio.create_task(cards.rules.enter(PICTURES))  # named: it waits for the work that was only watched
+        await settled(cards.rules, 1)
+        (await cards.rules.enter(DECISIONS)).leave()  # not named: it goes at once, and past the one that waits
+        mesh.leave()
+        await picture
+        before = await cards.rules.enter(MESH)  # not named: no room beside the picture, and it goes all the same
+        cards.only = ["mesh"]
+        late = asyncio.create_task(cards.rules.enter(MESH))  # named now: it does not join what was never checked
+        await settled(cards.rules, 1)
+        cards.only = ["pictures"]
+        (await late).leave()
+        before.leave()
+
+    run(go())
+
+
 def test_the_shadow_lets_an_unload_go_ahead_as_before() -> None:
     cards = Cards(DECISIONS, enabled=False)
 

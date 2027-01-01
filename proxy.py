@@ -18576,7 +18576,7 @@ def _card_setting(name: str) -> Any:
     return block.get(name, _CARD_SETTINGS_WHEN_ABSENT[name])
 
 
-_CARD_SETTINGS_WHEN_ABSENT = {"enabled": False, "wait_s": card_rules.DEFAULT_WAIT_S, "job_wait_s": card_rules.DEFAULT_JOB_WAIT_S}
+_CARD_SETTINGS_WHEN_ABSENT = {"enabled": False, "engines": None, "wait_s": card_rules.DEFAULT_WAIT_S, "job_wait_s": card_rules.DEFAULT_JOB_WAIT_S}
 
 
 # The check before work starts on a graphics card (gateway/card_rules.py). While the owner's setting is off it records what it
@@ -18587,7 +18587,7 @@ CARDS = card_host.CardHost(
         service_id, begin_unload=_begin_engine_unload, end_unload=engine_egress.end_unload, unload=_unload_declared_engine),
     release_graph=_release_graph_family, begin_unload=_begin_engine_unload,
     stored=lambda: MESH_DEPS.services() or {},
-    enabled=lambda: _card_setting("enabled"), wait_s=lambda: _card_setting("wait_s"), job_wait_s=lambda: _card_setting("job_wait_s"),
+    enabled=lambda: _card_setting("enabled"), only=lambda: _card_setting("engines"), wait_s=lambda: _card_setting("wait_s"), job_wait_s=lambda: _card_setting("job_wait_s"),
 )
 engine_egress.use_card_rules(CARDS.rules)
 

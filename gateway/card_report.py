@@ -26,7 +26,7 @@ def build_report(path: Path) -> dict:
     for row in seen["decisions"]:
         totals[row["outcome"]] = totals.get(row["outcome"], 0) + row["count"]
     return {
-        "at": seen["at"], "decides": plan["decides"],
+        "at": seen["at"], "decides": plan["decides"], "only": plan.get("only"),
         "engines": {engine: {**said, "peak_mb": peaks.get(engine, {})} for engine, said in plan["engines"].items()},
         "not_covered": plan["uncovered"], "totals": totals,
         "decisions": [{**{key: value for key, value in row.items() if key != "sum_ms"},

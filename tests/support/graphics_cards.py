@@ -36,9 +36,10 @@ class Cards:
         self.keeps: set[str] = set()
         self.readable = True
         self.enabled = enabled
+        self.only: list[str] | None = None
         self.kept: list[dict] = []
         self.rules = CardRules(read=self.read, release=self.release, queue_is_empty=self.queue_is_empty, record=self.kept.append,
-                               enabled=lambda: self.enabled, wait_s=lambda: wait_s)
+                               enabled=lambda: self.enabled, only=lambda: self.only, wait_s=lambda: wait_s)
         self.rules.install(plan_of(*engines))
 
     def read(self) -> CardReading:
