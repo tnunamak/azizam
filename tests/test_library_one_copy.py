@@ -207,6 +207,35 @@ def test_files_that_a_new_cleaner_rewrites_do_not_fill_the_disk(library, monkeyp
     assert [library_files.read(path) for path in pictures] == [png(shade) for shade in range(6)]
 
 
+def test_a_new_cleaner_waits_while_the_disk_is_nearly_full(library, monkeypatch):
+    [song] = songs(library, 1)
+    library.run()
+    keep(library, 1)
+    library.run()
+    monkeypatch.setattr(prompt_metadata_migration, "VERSION", prompt_metadata_migration.VERSION + 1)
+    nearly_full = SimpleNamespace(free=library_sync.PASSING_ROOM)
+    with monkeypatch.context() as now:
+        now.setattr(library_sync.shutil, "disk_usage", lambda _path: nearly_full)
+        library.run()
+        assert not song.exists() and library_files.here(song).exists()      # whoever asks still gets it
+        song.unlink()
+    library.run()
+    assert song.exists()
+
+
+def test_a_file_that_does_not_fit_does_not_hold_up_a_smaller_one(library, monkeypatch):
+    large, small = library.add(flac(b"1" * 5000), ".flac"), library.add(flac(b"2"), ".flac")
+    library.run()
+    keep(library, 1)
+    library.run()
+    assert not any(here([large, small]))
+    keep(library, None)
+    monkeypatch.setattr(library_files.shutil, "disk_usage",
+                        lambda _path: SimpleNamespace(free=library_files.FREE_BYTES_KEPT + 1000))
+    library.run()
+    assert here([large, small]) == [False, True] and library.sync.no_room
+
+
 def test_a_new_cleaner_sees_every_file_and_they_go_again(library, monkeypatch):
     picture, used = library.add(png(5), ".png"), library.add(png(6), ".png")
     library.run()

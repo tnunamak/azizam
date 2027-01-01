@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -21,7 +22,7 @@ from typing import Any
 
 from gateway import directory_index, log_scrub, prompt_metadata_migration
 from gateway.library_copies import LATE_S, Copy
-from gateway.library_files import Connected, FileAway, LibraryFiles, holds, library_id
+from gateway.library_files import FREE_BYTES_KEPT, Connected, FileAway, LibraryFiles, holds, library_id
 from gateway.library_store import MAX_OBJECT_BYTES, Nowhere, StoreError
 
 MANIFEST_FILE = "manifest.json"
@@ -32,6 +33,7 @@ DAMAGED_AGAIN_S = 3600
 UNUSED_S = 86400        # a file that somebody used in this time is not freed
 WORK_S = 60             # how long one pass brings files back, and how long it frees them, so that new files never wait long
 PASSING_BYTES = 10 ** 9     # how far files that are only back to be cleaned may go over the owner's limit
+PASSING_ROOM = MAX_OBJECT_BYTES + FREE_BYTES_KEPT     # the free space that they leave: the largest file still opens
 _BATCH = 50
 ALWAYS_HERE = ".safetensors"       # uploaded model files: an engine opens them by path
 
@@ -283,8 +285,12 @@ class LibrarySync:
                 continue
             if not self._goes_on(now) or time.monotonic() > until:
                 return
-            if self._clock() < self._not_back.get(name, 0) or (
-                    now.keep_here is not None and not stays and size >= now.keep_here + PASSING_BYTES):
+            if self._clock() < self._not_back.get(name, 0):
+                continue
+            # Twice its size: the cleaner may write the file anew beside the old one.
+            if now.keep_here is not None and not stays and (
+                    size >= now.keep_here + PASSING_BYTES
+                    or shutil.disk_usage(self._files.folder).free < 2 * copy.size + PASSING_ROOM):
                 continue
             try:
                 if stays:
@@ -294,10 +300,10 @@ class LibrarySync:
                     size += copy.size
             except FileAway as exc:
                 if exc.code == "library_storage_unreachable":
-                    return      # that is not about this file; the next pass says what is wrong
+                    raise StoreError("unreachable") from exc       # that is not about this file
                 if exc.code == "library_no_room":
                     self.no_room = True
-                    return
+                    continue        # a smaller one may still fit
                 self._not_back[name] = self._clock() + DAMAGED_AGAIN_S
                 print(f"[library-storage] {name[:12]} could not be brought back: {exc.code}", flush=True)
 

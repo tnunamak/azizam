@@ -217,7 +217,7 @@ there. A lock (`LibraryFiles.staying`) keeps a file from being freed between tha
 
 **A new version of the metadata cleaner** has to see every file. Files that are away come back a minute's work at a time,
 are cleaned and copied, and are the first to go again, also when the cleaner wrote them anew. While the files here are more
-than 1 GB over the owner's limit, no more come.
+than 1 GB over the owner's limit, or the disk is nearly full, no more come.
 
 **Rollback.** A build without `gateway/library_files.py` takes a file that is away for a missing one. So
 `scripts/rollback_readiness.py` refuses such a target while a file is only on the storage.
