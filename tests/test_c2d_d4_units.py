@@ -61,7 +61,7 @@ def test_the_retry_hint_is_none_without_events() -> None:
     assert job_retry_hint.read([]) is None
 
 
-@pytest.mark.parametrize("value, expected", [
+PREFER = [
     (None, False), ("", False), ("respond-async", True), ("RESPOND-ASYNC", True),
     ("wait=10, respond-async", True), ("respond-async; foo=bar", True), ("handling=lenient", False),
     ("respond-asynchronous", False),
@@ -81,9 +81,11 @@ def test_the_retry_hint_is_none_without_events() -> None:
     (r'foo; note="a\", respond-async"', False),
     (r'foo; note="a\\", respond-async', True),
     ('foo; note="a, b", respond-async', True),
-])
-def test_prefer_respond_async_is_read_as_an_rfc_7240_token(value, expected) -> None:
-    assert row_routes.prefers_async(value) is expected
+]
+
+
+def test_prefer_respond_async_is_read_as_an_rfc_7240_token() -> None:
+    assert [(value, row_routes.prefers_async(value)) for value, _ in PREFER] == PREFER
 
 
 @pytest.mark.parametrize("raw, expected", [

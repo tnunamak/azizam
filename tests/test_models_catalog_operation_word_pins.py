@@ -13,7 +13,7 @@ def _cap(intent):
 
 
 # Literal answers from the pre-data implementation, not production-derived oracles.
-@pytest.mark.parametrize(("operation", "expected"), (
+SYNONYMS = (
     ("chat", ("chat.",)),
     ("chat.completions", ("chat.",)),
     ("completions", ("text.completions",)),
@@ -53,9 +53,11 @@ def _cap(intent):
     ("text.rerank", ("text.rerank",)),
     ("decision", ("decision.",)),
     ("decisions", ("decision.",)),
-))
-def test_every_operation_synonym_has_its_literal_ordered_prefixes(operation, expected):
-    assert catalog._intent_prefixes_for_operation(operation) == expected
+)
+
+
+def test_every_operation_synonym_has_its_literal_ordered_prefixes():
+    assert {word: catalog._intent_prefixes_for_operation(word) for word, _ in SYNONYMS} == dict(SYNONYMS)
 
 
 @pytest.mark.parametrize(("operation", "expected"), (
