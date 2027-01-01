@@ -46,6 +46,7 @@ def maker(folder: Path, sounds: list[str | None], recipe: dict = RECIPE) -> tupl
     service.write_json(folder / "plan.json", plan)
     config = service.Config(port=0, gateway_url="http://127.0.0.1:9", key="unused", work_dir=folder, recipes={},
                             limits=dict(service.LIMITS))
+    service.write_json(folder / "request.json", {"seconds": 62, "seed": 1, "prompt": ""})
     return service.Maker(config, service.Job("job", folder, recipe["id"]), recipe, lambda: None), plan
 
 

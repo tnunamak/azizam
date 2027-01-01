@@ -189,8 +189,7 @@ def test_clips_the_ordered_length_does_not_need_are_left_out_the_poorest_first(t
         with subtests.test(name):
             folder = tmp_path / name.replace(" ", "-")
             work, plan = maker(folder, recipe, clips=5)
-            (folder / "request.json").write_text(json.dumps({"seconds": seconds, "seed": 1, "prompt": ""}))
-            work = service.Maker(work.config, work.job, recipe, lambda: None)
+            work.request["seconds"] = seconds
             shutil.copy(picture, folder / "start.png")
             if poor is not None:
                 plan["clips"][poor]["with_faults"] = ["it does not come back"]
@@ -207,7 +206,7 @@ def test_clips_the_ordered_length_does_not_need_are_left_out_the_poorest_first(t
 def test_the_join_settings_are_checked_and_only_the_recipes_without_a_given_sound_carry_them(tmp_path, subtests):
     shipped = service.load_recipes(service.RECIPES)
     assert {name for name, recipe in shipped.items() if "most_cut_frames" in recipe["join"]} == \
-        {name for name, recipe in shipped.items() if recipe["sound"] == "none"}
+        {name for name, recipe in shipped.items() if recipe["sound"] == "none" and recipe.get("kind") != "shots"}
 
     def load(join):
         recipe = copy.deepcopy(RECIPE)
