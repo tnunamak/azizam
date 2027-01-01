@@ -1,8 +1,11 @@
-"""The owner's routes for the Library's own storage (docs/design/LIBRARY_STORAGE.md, 7): read, connect, disconnect."""
+"""The owner's routes for the Library's own storage (docs/design/LIBRARY_STORAGE.md, 7): read, connect, say how much stays
+here, disconnect."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -37,14 +40,14 @@ def create_library_storage_router(*, auth: AdminAuth, storage: LibraryStorage) -
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    async def changed(request: Request, ctx: AdminContext, *, connect: bool) -> JSONResponse:
+    async def changed(request: Request, change: Callable[..., None], *, body: bool = True) -> JSONResponse:
+        ctx = await asyncio.to_thread(owner, request)
+        if isinstance(ctx, JSONResponse):
+            return ctx
         try:
             expected = revision(request)
-            if connect:
-                place, keys = place_from(await _read_json_body(request))
-                await asyncio.to_thread(storage.connect, place, keys, actor=ctx, expected_revision=expected)
-            else:
-                await asyncio.to_thread(storage.disconnect, actor=ctx, expected_revision=expected)
+            told = (await _read_json_body(request),) if body else ()
+            await asyncio.to_thread(change, *told, actor=ctx, expected_revision=expected)
         except _RouteError as exc:
             return exc.as_response()
         except StorageRefused as exc:
@@ -55,6 +58,9 @@ def create_library_storage_router(*, auth: AdminAuth, storage: LibraryStorage) -
             return egress.safe_error_response(409, "settings_conflict", "Settings changed elsewhere; reload to see the latest")
         return await answer()
 
+    def connect(body: dict[str, Any], **who: Any) -> None:
+        storage.connect(*place_from(body), **who)
+
     @router.get(PATH)
     async def get_library_storage(request: Request) -> JSONResponse:
         """Where the Library's files are: on this computer, and on the owner's own storage when one is connected."""
@@ -63,14 +69,17 @@ def create_library_storage_router(*, auth: AdminAuth, storage: LibraryStorage) -
 
     @router.put(PATH)
     async def connect_library_storage(request: Request) -> JSONResponse:
-        """Test a storage and connect it. From then on every Library file is copied there. The keys are never sent back."""
-        ctx = await asyncio.to_thread(owner, request)
-        return ctx if isinstance(ctx, JSONResponse) else await changed(request, ctx, connect=True)
+        """Test a storage and connect it. From then on every Library file goes there. The keys are never sent back."""
+        return await changed(request, connect)
+
+    @router.patch(PATH)
+    async def change_library_storage(request: Request) -> JSONResponse:
+        """Say how much of the Library also stays on this computer: ``keep_here_gb``, or null for everything."""
+        return await changed(request, storage.keep_here)
 
     @router.delete(PATH)
     async def disconnect_library_storage(request: Request) -> JSONResponse:
         """Stop using the storage. Nothing is removed, there or here."""
-        ctx = await asyncio.to_thread(owner, request)
-        return ctx if isinstance(ctx, JSONResponse) else await changed(request, ctx, connect=False)
+        return await changed(request, storage.disconnect, body=False)
 
     return router
