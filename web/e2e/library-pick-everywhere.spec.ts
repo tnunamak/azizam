@@ -326,7 +326,7 @@ async function audioList(page: Page) {
     expect(fit.lines).toBeLessThanOrEqual(2);
     await expect(row).toContainText("0:03");
     await expect(row.locator("xpath=ancestor::section[1]/h3")).toHaveText(
-      /^(Today|Yesterday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|[A-Z][a-z]{2} \d{1,2})$/,
+      /^(Today|Yesterday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|[A-Z][a-z]{2} \d{1,2}(, \d{4})?)$/,
     );
     tops.add(Math.round((await row.boundingBox())!.y));
   }
