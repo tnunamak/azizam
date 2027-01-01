@@ -225,7 +225,7 @@
           "leaves": "Your wish asked for somebody to leave the picture, which would break the loop, so everybody stays where they are.",
           "camera": "Your wish asked for the camera to move, which would break the loop, so the camera stays where it is."
         },
-        "prompt": "{scene} {move}\n\nAudio: quiet room tone that fits the place."
+        "prompt": "{scene} {move}\n\nAudio: the natural sound of this place and of what moves in it, clear and steady."
       },
       "clip": {
         "workflow": "video.generate.ltx-2.5-keyframes",
@@ -240,7 +240,7 @@
         {"measure": "end_from_start", "max": 4, "hard": true, "says": "it does not end as it began"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
         {"measure": "light_drift", "max": 5, "says": "it gets lighter or darker"},
-        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
+        {"measure": "from_outside", "max": 14, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 20, "hard": true, "says": "it leaves the framing of the picture"},
@@ -254,6 +254,7 @@
         "most_cut_frames": 12,
         "join_limit": 4,
         "even_sound_db": 6,
+        "lift_sound": {"from_db": -50, "to_db": -26, "most_db": 18},
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
       }
     },
@@ -483,7 +484,7 @@
           "leaves": "Your wish asked for somebody to leave the picture, which would break the loop, so everybody stays where they are.",
           "camera": "Your wish asked for the camera to move, which would break the loop, so the camera stays where it is."
         },
-        "prompt": "[Shot 1] {scene} {move}\n\nAudio: quiet room tone that fits the place."
+        "prompt": "[Shot 1] {scene} {move}\n\nAudio: the natural sound of this place and of what moves in it, clear and steady."
       },
       "clip": {
         "workflow": "video.generate.minimax-h3-keyframes",
@@ -497,7 +498,7 @@
         {"measure": "end_distance", "max": 9, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_from_start", "max": 4, "hard": true, "says": "it does not end as it began"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
-        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
+        {"measure": "from_outside", "max": 14, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 20, "hard": true, "says": "it leaves the framing of the picture"},
@@ -508,6 +509,7 @@
       "join": {
         "shared_frames": 4,
         "even_sound_db": 6,
+        "lift_sound": {"from_db": -50, "to_db": -26, "most_db": 18},
         "most_cut_frames": 24,
         "join_limit": 4,
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
@@ -547,7 +549,7 @@
         {"measure": "end_distance", "max": 9, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_from_start", "max": 4, "hard": true, "says": "it does not end as it began"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
-        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
+        {"measure": "from_outside", "max": 14, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 20, "hard": true, "says": "it leaves the framing of the picture"},
@@ -595,7 +597,7 @@
         {"measure": "end_distance", "max": 9, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_from_start", "max": 4, "hard": true, "says": "it does not end as it began"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
-        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
+        {"measure": "from_outside", "max": 14, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 20, "hard": true, "says": "it leaves the framing of the picture"},
@@ -645,7 +647,7 @@
       },
       "checks": [
         {"measure": "start_distance", "max": 9, "hard": true, "says": "it does not start on the picture"},
-        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
+        {"measure": "from_outside", "max": 14, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "hard": true, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 60, "says": "it leaves the framing of the picture"},
@@ -659,6 +661,7 @@
         "shared_frames": 0,
         "fade_frames": 4,
         "even_sound_db": 6,
+        "lift_sound": {"from_db": -50, "to_db": -26, "most_db": 18},
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
       }
     }

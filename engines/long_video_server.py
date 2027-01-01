@@ -155,6 +155,11 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
         even = join.get("even_sound_db", 0)
         if not _finite_number(even) or even < 0:
             raise ValueError(f"{where}: join.even_sound_db must be a finite number, zero or more")
+        lift = join.get("lift_sound")
+        if lift is not None and (not isinstance(lift, dict) or set(lift) != {"from_db", "to_db", "most_db"}
+                                 or not all(_finite_number(value) for value in lift.values())
+                                 or not lift["from_db"] < lift["to_db"] <= 0 < lift["most_db"]):
+            raise ValueError(f"{where}: join.lift_sound holds from_db, to_db and most_db: from_db below to_db, most_db above zero")
         # Cutting the rest at a join is opt-in data: both numbers, or neither, and without them joins are as they were.
         most_cut, join_limit = join.get("most_cut_frames"), join.get("join_limit")
         if (most_cut is None) != (join_limit is None):
@@ -665,7 +670,9 @@ class Maker:
     def _gains(self, plan: dict[str, Any]) -> list[float | None]:
         """Each clip's own sound moved towards the middle loudness of all, by no more than ``even_sound_db``; silence stays.
         None is a clip without a sound. Only the sound that ``_merge`` keeps of a clip is measured, from the same frames: a
-        click in the first ``skip_frames``, which nobody hears, must not make the rest of the clip quieter."""
+        click in the first ``skip_frames``, which nobody hears, must not make the rest of the clip quieter.
+        With ``lift_sound`` the whole video is then made louder by one step, as far as no clip's peak passes -1 dB: a model can
+        make a stream that nobody hears. A video quieter than ``from_db`` holds only room noise and is left alone."""
         most = float(self.recipe["join"].get("even_sound_db", 0))
         measured = [checks.Clip(self.folder / clip["use"], self.folder / "start.png", plan["width"], plan["height"],
                                 self.config.ffmpeg, sound_span=(self.skip / self.fps, clip["kept"] / self.fps))
@@ -682,6 +689,11 @@ class Maker:
                 peak = checks.sound_peak_db(clip)
                 gain = min(gain, max(0.0, -peak)) if peak is not None else 0.0
             gains.append(gain)
+        lift = self.recipe["join"].get("lift_sound")
+        if lift and heard and lift["from_db"] <= median(heard) < lift["to_db"]:
+            peaks = [(checks.sound_peak_db(clip) or 0.0) + gain for clip, gain in zip(measured, gains) if gain is not None]
+            step = max(0.0, min(lift["most_db"], lift["to_db"] - median(heard), -1.0 - max(peaks)))
+            gains = [None if gain is None else gain + step for gain in gains]
         return gains
 
     def _join(self, plan: dict[str, Any]) -> Path:

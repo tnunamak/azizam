@@ -80,7 +80,7 @@ Without `offer` in its config the service offers `still-minute` only. The others
 | First kept frame and last frame against the picture | 9 | yes |
 | Last frame against the clip's own first one (the join that a viewer sees) | 4 | yes |
 | The place of the last frame that differs most (an eighth of the picture each way) | 30 | no |
-| Top, left and right border since the first frame (something comes into the picture) | 8 | no |
+| Top, left and right border since the first frame (something comes into the picture) | 14 | no |
 | Movement: farthest from the clip's own first frame | at least 1.2 | no |
 | Change of the mean red, green or blue since the first frame | 8 | no |
 | Farthest moment from the picture | at most 20 (keeps the framing) | yes |
@@ -92,7 +92,8 @@ Without `offer` in its config the service offers `still-minute` only. The others
    darker than the picture, the same in each clip. Against the picture a clip reads 4.3 to 4.8, but its end reads only 1.5 to 1.9
    against its own start, and that is what a viewer sees at a join. The farthest moment read 5 to 10; another picture reads 21.
    In six tries a lock of hair or a curtain came in from outside; the border then read 15 to 98, and at most 4.5 in all other clips.
-   Its cause was the words ("a strand of her hair shifts"): every seed overdid it. So a new try takes the words of a part that
+   Steam from a cup that leaves at the top reads 9 to 13 (1 January 2027) and is no fault, so the limit is 14.
+   The cause of the hair was the words ("a strand of her hair shifts"): every seed overdid it. So a new try takes the words of a part that
    passed, and the model that writes the words is told to leave hair, curtains, cloth and hands
    alone ("her fingers tighten a touch" became a thumbs-up, which no check sees). MiniMax H3 has no film yet. Known to pass today: a face or another small place that changes in mid-clip, a flash of three frames or more,
    and the join in the finished file, which is measured only for its length. The flash check holds one frame against its two
@@ -118,6 +119,8 @@ Without `offer` in its config the service offers `still-minute` only. The others
    middle one. A given sound is laid over the whole untouched, nothing is cut there because its length must not change, and the picture
    ends half a second after it. A clip without sound gets silence. More than
    12 clips are joined in groups first, without loss, so that memory does not grow with the length.
+   Then the whole video is made up to 18 dB louder, towards a mean of -26 dB (`join.lift_sound`): LTX 2.5 makes a mountain stream at
+   -42 dB, which nobody hears. Below -50 dB there is only room noise, and the video stays as it is.
    An engine that is away, full or stopped says nothing about a clip: the service waits, up to six hours, and uses no try. Waiting
    behind other people's work does not count against a clip either. If Azizam itself restarts, the next one follows the same job.
 8. **Encode** once: H.264, crf 16, AAC 256 kbit/s, ready for streaming, with a comment in the file that a machine made it. The file is called ready only when it has exactly the

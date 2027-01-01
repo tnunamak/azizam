@@ -75,13 +75,29 @@ def test_a_click_in_the_frames_the_join_drops_does_not_change_the_level_of_the_c
     6 dB: the same tone 6 dB apart at a join. Measured where the join keeps them, both read -29.0 dB."""
     assert (RECIPE["join"]["skip_frames"], RECIPE["join"]["even_sound_db"], RECIPE["clip"]["fps"]) == (SKIP, 6, FPS)  # as shipped
     seen = measured(monkeypatch)
-    work, plan = maker(tmp_path, [f"{CLICK}+{QUIET}", f"0.3*sin(2*PI*200*t)*lt(t,{SKIP}/{FPS})+{QUIET}", LOUD])
+    work, plan = maker(tmp_path, [f"{CLICK}+{QUIET}", f"0.3*sin(2*PI*200*t)*lt(t,{SKIP}/{FPS})+{QUIET}", LOUD],
+                       {**RECIPE, "join": {**RECIPE["join"], "lift_sound": None}})
     gains = work._gains(plan)
     assert gains[0] == pytest.approx(gains[1], abs=0.01), gains
     assert gains[0] == pytest.approx(0.0, abs=0.05) and gains[2] == -6.0, gains  # the loud one moves by the limit, no more
     click, other, loud = (clip.loudness for clip in seen)
     assert click == pytest.approx(other, abs=0.05)
     assert -30 < click["mean"] < -28 and -27 < click["max"] < -25 and -18 < loud["mean"] < -16, (click, loud)
+
+
+def test_a_video_that_nobody_would_hear_is_made_louder_and_room_noise_is_not(tmp_path, monkeypatch):
+    """1 January 2027: the first video of a mountain stream came out at -64 dB, and at -42 dB after the words were repaired."""
+    measured(monkeypatch)
+    lift = RECIPE["join"]["lift_sound"]
+    def tone(db): return f"{math.sqrt(2) * 10 ** (db / 20):.6f}*sin(2*PI*440*t)"
+    def gains(name, *sounds):
+        (tmp_path / name).mkdir()
+        work, plan = maker(tmp_path / name, list(sounds))
+        return work._gains(plan)
+    assert gains("stream", tone(-40), tone(-40)) == pytest.approx([lift["to_db"] + 40] * 2, abs=0.3)
+    assert gains("far", tone(-48), tone(-48)) == pytest.approx([lift["most_db"]] * 2, abs=0.01)
+    assert gains("noise", tone(-57), tone(-57)) == pytest.approx([0, 0], abs=0.01)
+    assert gains("peak", f"{tone(-40)}+0.5*between(t,2,2.01)", tone(-40)) == pytest.approx([5, 5], abs=1.5)  # the click stays below -1 dB
 
 
 def the_level_is_measured_on_the_very_sound_the_join_keeps_case(tmp_path, monkeypatch, skip, sound_frames):
