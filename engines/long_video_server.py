@@ -67,6 +67,7 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import long_video_checks as checks  # noqa: E402 - a sibling file; this service is started by its path
+import long_video_words as word_rules  # noqa: E402
 
 LIMITS = {"max_upload_mb": 64, "max_queued": 4, "keep_s": 172800, "clip_timeout_s": 7200, "patience_s": 21600,
           "unwatched_s": 3600}
@@ -168,10 +169,11 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
         if kind == "loop" and join["shared_frames"] < 1:
             raise ValueError(f"{where}: two clips share at least one frame, the picture itself")
         if kind == "loop":
+            wrong = word_rules.check_data(recipe["words"])
+            if wrong:
+                raise ValueError(f"{where}: {wrong}")
             if recipe["words"].get("hears") and "{words}" not in recipe["words"].get("said", ""):
                 raise ValueError(f"{where}: a recipe that hears the words says where they go")
-            if not recipe["words"]["moves"]:
-                raise ValueError(f"{where}: needs at least one move")
         for place, rule in enumerate(recipe["checks"]):
             if rule["measure"] not in checks.MEASURES and rule["measure"] != "words_heard":
                 raise ValueError(f"{where}: unknown measure {rule['measure']!r}")
@@ -478,12 +480,13 @@ class Maker:
             frames = [longest] * count
         chance = random.Random(self.request["seed"])
         scene, moves = self._words(len(frames))
+        note = word_rules.wish_note(self.recipe["words"], self.request["prompt"] or "")
         clips, start = [], 0
         for index, length in enumerate(frames):
             clips.append({"start": start, "kept": length, "frames": length + self.skip, "prompt": self.recipe["words"]["prompt"].format(
                 scene=scene, move=moves[index % len(moves)], said="{said}"), "seed": chance.randrange(2**32), "tries": [], "use": None})
             start += length - self.shared
-        plan = {"width": width, "height": height, "clips": clips}
+        plan = {"width": width, "height": height, "clips": clips, **({"words_note": note} if note else {})}
         write_json(self.folder / "plan.json", plan)
         return plan
 
@@ -508,22 +511,30 @@ class Maker:
         return tuple(min(self.recipe["sizes"], key=lambda size: abs(size[0] / size[1] - width / height)))
 
     def _words(self, count: int) -> tuple[str, list[str]]:
-        """The scene and one small move per clip: from a model that sees the picture, else the recipe's own words."""
-        words = self.recipe["words"]
-        scene, moves = words["scene"], list(words["moves"])
+        """The scene and one small move per clip.
+
+        From a model that sees the picture, checked by kind when the recipe holds kinds; else the recipe's own
+        words, as before. A wish that would break the loop is not put in the words; the caller notes that.
+        """
+        words, wish = self.recipe["words"], self.request["prompt"] or ""
+        scene, moves = words["scene"], list(dict.fromkeys(words["moves"]))
+        note = word_rules.wish_note(words, wish)
         if words.get("model"):
-            said = self.gateway.words(words["model"], words["ask"].replace("{count}", str(count)).replace(
-                "{wish}", self.request["prompt"] or words["no_wish"]), self.folder / "start.png")
-            try:
-                found = json.loads(said[said.index("{"):said.rindex("}") + 1])
-                proposed_scene, proposed_moves = found["scene"], found["moves"]
+            ask = words["ask"].replace("{count}", str(count)).replace("{wish}", wish or words["no_wish"])
+            if "{kinds}" in ask:
+                ask = ask.replace("{kinds}", word_rules.kinds_text(words))
+            answer = word_rules.read_answer(self.gateway.words(words["model"], ask, self.folder / "start.png"))
+            cleaned = word_rules.clean(words, answer, count, wish)
+            if cleaned:
+                return cleaned
+            if answer and "kinds" not in words:  # a recipe without kinds keeps the old answer shape
+                proposed_scene, proposed_moves = answer.get("scene"), answer.get("moves")
                 if (isinstance(proposed_scene, str) and proposed_scene.strip()
                         and isinstance(proposed_moves, list) and proposed_moves
                         and all(isinstance(move, str) and move.strip() for move in proposed_moves)):
-                    return " ".join(proposed_scene.split()), [" ".join(move.split()) for move in proposed_moves]
-            except (ValueError, KeyError, TypeError):
-                pass
-        return " ".join(part for part in (self.request["prompt"], scene) if part), moves
+                    return (" ".join(proposed_scene.split()),
+                            list(dict.fromkeys(" ".join(move.split()) for move in proposed_moves)))
+        return " ".join(part for part in (None if note else wish, scene) if part), moves
 
     # -- one clip
 
@@ -559,7 +570,9 @@ class Maker:
                 clip["use"] = target.name
             elif self._good(plan):  # some movements a model overdoes with every seed: the next try asks for one that worked
                 asked = [other["prompt"] for other in plan["clips"]]
-                clip["prompt"] = min((other["prompt"] for other in self._good(plan)), key=asked.count)
+                beside = {plan["clips"][at]["prompt"] for at in (index - 1, index + 1) if 0 <= at < len(plan["clips"])}
+                good = [other["prompt"] for other in self._good(plan)]
+                clip["prompt"] = min([one for one in good if one not in beside] or good, key=asked.count)
             write_json(self.folder / "plan.json", plan)
         return True
 
@@ -734,7 +747,8 @@ class Maker:
         if not plan:
             return {}
         clips = plan["clips"]
-        return {"parts": len(clips), "ready": sum(clip["use"] is not None for clip in clips),
+        return {**({"words_note": plan["words_note"]} if plan.get("words_note") else {}),
+                "parts": len(clips), "ready": sum(clip["use"] is not None for clip in clips),
                 "tries": sum(len(clip["tries"]) for clip in clips),
                 "repeated_parts": [i + 1 for i, clip in enumerate(clips) if clip.get("stand_in")],
                 "parts_with_faults": [{"part": i + 1, "faults": clip["with_faults"]} for i, clip in enumerate(clips)

@@ -58,8 +58,17 @@ Without `offer` in its config the service offers `still-minute` only. The others
 
 1. **Fit the picture** to the nearest size of the recipe (wide, upright or square), cropped in the middle. Doing it once, before
    the model, avoids that a model stretches the first picture and crops the last one.
-2. **Write the words.** A model that sees the picture describes it and gives one small movement per clip, each ending in the first
-   pose. Without such a model the recipe's own words serve.
+2. **Write the words.** A model that sees the picture first names its kind — person, animal, landscape, product or other — then
+   describes it and gives one small movement per clip. The recipe holds, per kind, the rules for good movements, what to leave
+   alone and spare movements (`words.kinds`, checked in `engines/long_video_words.py`): a landscape keeps moving with no pose
+   (water, mist, leaves, clouds), an animal breathes and turns its ears, eyes and head but takes no step and opens no mouth, a
+   product stays rigid with its shape unchanged while only light, a reflection, steam or a background out of focus moves, and a
+   person stays where they are with hair, cloth and hands left alone. Every movement that comes back is checked in code against
+   whole-word rules in the recipe data: one that names something to leave alone, a camera movement, a new thing or person, text
+   or somebody leaving is dropped and a spare of that kind takes its place, and so is a doubled one, so neighbours never repeat.
+   The person's wish wins over the kind where it can be done; a wish that would break the loop — somebody leaves, the camera
+   travels — is left out of the words and the job's report says so in one plain sentence. Without a seeing model, or when its
+   answer is broken or names no known kind, the recipe's own words serve and the film is still made.
 3. **With a sound:** cut it at its quietest places into parts that the model's frame grid allows (3 to 6 s for LTX 2.5, 5 to 7 s
    for H3), and transcribe each part once for the prompt.
 4. **Make each clip** as an ordinary gateway job. Clips are kept on disk; a restart continues.
