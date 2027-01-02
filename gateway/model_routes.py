@@ -233,6 +233,14 @@ def route_step(services: Mapping[str, Any], edge: RouteEdge) -> RouteStep:
     return RouteStep(edge, "plan" if plan else "paid" if provider_id else "local", connection_id, provider_id)
 
 
+def plan_holds(services: Mapping[str, Mapping[str, Any]], plan: Any, edge: RouteEdge) -> bool:
+    """Whether ``plan`` (one access plan, or a pair's effective access) holds the connection or provider ``edge`` needs."""
+    step = route_step(services, edge)
+    if step.kind == "plan":
+        return step.connection_id in plan.connections
+    return step.provider_id is None or step.provider_id in plan.paid_providers
+
+
 def route_chain(services: Mapping[str, Any], edges: Iterable[RouteEdge], *, pinned: bool,
                 granted: Any = None) -> tuple[RouteStep, ...]:
     """The ordered steps dispatch walks for ``edges``.
@@ -366,12 +374,7 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
 
     def plan_grants(plan, edge):
         """Whether ``plan`` (one access plan, or the pair's effective access) holds the connection or provider ``edge`` needs."""
-        step = route_step(snapshot.services, edge)
-        if step.kind == "plan":
-            return step.connection_id in plan.connections
-        if step.provider_id is not None:
-            return step.provider_id in plan.paid_providers
-        return True
+        return plan_holds(snapshot.services, plan, edge)
 
     def not_in_access_plan(side=None):
         """No route is granted: name the plan that lacks it. The app's, when the person's own plan holds a route."""

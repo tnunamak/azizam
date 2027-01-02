@@ -19549,7 +19549,7 @@ def _edge_takes_usage_ask(snapshot, edge, surface: str) -> bool:
 
 
 async def _listed_model_meant(request: Request, auth_context: AuthContext, name: Any) -> str | None:
-    """The one model that this caller's list shows under almost the same name, such as a dot where the name has a hyphen.
+    """The one model that this caller may use under almost the same name, such as a dot where the name has a hyphen.
 
     Asked only when a name rule is about to send an unknown name to another model, which nobody would notice."""
     snapshot = registry_snapshot.snapshot_of(request, GATEWAY_REGISTRY_PROVIDER)
@@ -19558,8 +19558,17 @@ async def _listed_model_meant(request: Request, auth_context: AuthContext, name:
         for row in model_routes.model_records(service.get("config") or {}) if row.get("execution_only") is not True))
     if len(near) != 1:
         return None
-    shown = await asyncio.to_thread(_category_entry_visible, auth_context, {"id": near[0]})
-    return near[0] if shown else None
+    identity = auth_context.identity
+    try:
+        target = resolve_public_target(snapshot, near[0])
+    except AliasPolicyResolutionError:
+        return None
+    if identity is None or target is None or not identity.access.complete or not any(
+            model_routes.plan_holds(snapshot.services, identity.access, edge) for edge in target.routes):
+        return None
+    allowed = await asyncio.to_thread(
+        discovery_allows, identity, make_policy_request(protocol="openai.chat", intent="chat.completions", model=near[0]))
+    return near[0] if allowed else None
 
 
 async def _model_route_response(request: Request, auth_context: AuthContext, body: Mapping[str, Any], *, surface: str) -> Response | None:
