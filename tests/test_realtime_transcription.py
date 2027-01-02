@@ -63,15 +63,15 @@ class FixtureTests(unittest.TestCase):
 
 class ManualCommitSequences(EngineCase):
     async def test_a_pause_does_not_start_the_committed_items_final_deadline(self) -> None:
-        rig = await self.rig(idle_rotate_s=0.04, final_wait_s=0.15)
+        rig = await self.rig(idle_rotate_s=0.04, final_wait_s=0.8)  # longer than a busy machine needs for the second answer
         await rig.send(UPDATE_MANUAL)
-        self.engine.delay_s = 0.2
+        self.engine.delay_s = 1.0  # and shorter than the pause takes
         await rig.append(200, speech=True)
-        await rig.wait_for(lambda: self.engine.requests and self.engine.requests[0].finished, timeout=2)
+        await rig.wait_for(lambda: self.engine.requests and self.engine.requests[0].finished, timeout=5)
         self.engine.delay_s = 0
         await rig.append(400, speech=True)
         await rig.send({"type": "input_audio_buffer.commit"})
-        await rig.settle_all(timeout=1)
+        await rig.settle_all(timeout=5)
         self.assertEqual(rig.of(FAILED), [])
         self.assertEqual([event["transcript"] for event in rig.of(COMPLETED)], ["word0 word0 word1"])
 

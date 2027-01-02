@@ -338,6 +338,17 @@ def owner_resolves_name(cfg: Mapping[str, Any] | None, operation: str, name: Any
     )
 
 
+def same_name_written_differently(name: Any, listed: Iterable[Any]) -> list[str]:
+    """The listed names that differ from ``name`` only in case or in ``.``, ``_``, ``-`` and spaces.
+
+    Another digit or letter is another model: one version is never offered for another."""
+    def plain(value: Any) -> str:
+        return re.sub(r"[\s._-]+", "-", _norm(value))
+
+    wanted = plain(name)
+    return sorted({str(item) for item in listed if item and plain(item) == wanted and _norm(item) != _norm(name)})
+
+
 def resolve_alias(
     cfg: Mapping[str, Any] | None,
     operation: str,

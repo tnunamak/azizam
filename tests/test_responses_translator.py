@@ -210,6 +210,16 @@ class ResponsesTranslatorTests(unittest.TestCase):
             self.assertEqual(raised.exception.param, "input[0].content[1]")
             self.assertEqual(raised.exception.code, "unsupported_operation" if part.get("file_id") else "files_not_accepted")
 
+    def test_another_fault_beside_a_file_is_the_one_that_is_told(self):
+        # files_not_accepted sends the request to a backup model, where the other fault would only fail again.
+        asked = {"input": [{"role": "user", "content": [{"type": "input_file", "file_data": "data:application/pdf;base64,AA=="}]}]}
+        with self.assertRaises(rt.ResponsesTranslationError) as raised:
+            rt.to_chat_completions({**asked, "tool_choice": {"type": "function", "name": "look", "namespace": ""}})
+        self.assertEqual(raised.exception.param, "tool_choice.namespace")
+        with self.assertRaises(rt.ResponsesTranslationError) as raised:
+            rt.to_chat_completions(asked)
+        self.assertEqual(raised.exception.code, "files_not_accepted")
+
     def test_a_file_id_in_the_chat_spelling_stays_with_its_account(self):
         for kind in ("input_file", "file"):
             with self.subTest(kind=kind), self.assertRaises(rt.ResponsesTranslationError) as raised:

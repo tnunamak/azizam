@@ -160,6 +160,15 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
                                  or not all(_finite_number(value) for value in lift.values())
                                  or not lift["from_db"] < lift["to_db"] <= 0 < lift["most_db"]):
             raise ValueError(f"{where}: join.lift_sound holds from_db, to_db and most_db: from_db below to_db, most_db above zero")
+        level = join.get("level_sound")
+        if level is not None and (not isinstance(level, dict) or set(level) != {"from_lufs", "to_lufs", "most_db", "peak_db"}
+                                  or not all(_finite_number(value) for value in level.values())
+                                  or not level["from_lufs"] < level["to_lufs"] <= 0 < level["most_db"]
+                                  or not 20 * math.log10(0.0625) <= level["peak_db"] <= 0):
+            raise ValueError(f"{where}: join.level_sound holds from_lufs, to_lufs, most_db and peak_db: "
+                             "from_lufs below to_lufs, most_db above zero, peak_db from -24.08 to zero")
+        if lift is not None and level is not None:
+            raise ValueError(f"{where}: join.lift_sound and join.level_sound cannot be used together")
         # Cutting the rest at a join is opt-in data: both numbers, or neither, and without them joins are as they were.
         most_cut, join_limit = join.get("most_cut_frames"), join.get("join_limit")
         if (most_cut is None) != (join_limit is None):
@@ -696,6 +705,31 @@ class Maker:
             gains = [None if gain is None else gain + step for gain in gains]
         return gains
 
+    def _level_joined(self, partial: Path) -> None:
+        """Measure the audio actually joined, then lift it in one audio-only pass.
+        The limiter compensates its look-ahead latency; the caller still checks frames and audio length afterwards."""
+        level = self.recipe["join"].get("level_sound")
+        if level is None:
+            return
+        self.stop()
+        measured = checks._run(self.config.ffmpeg, "-v", "info", "-i", str(partial), "-map", "0:a:0",
+                               "-vn", "-af", "ebur128=framelog=verbose", "-f", "null", "-")
+        self.stop()
+        values = re.findall(r"(?m)^\s*I:\s*([-+]?(?:\d+(?:\.\d+)?|inf|nan))\s+LUFS", measured.stderr.decode(errors="replace"))
+        if not values:
+            raise Failed("ffmpeg did not report the joined sound's integrated loudness")
+        loudness = float(values[-1])
+        # EBU R128's absolute gate is -70 LUFS: silence has no useful measured level.
+        if not math.isfinite(loudness) or loudness <= -70 or loudness < level["from_lufs"]:
+            return
+        gain = max(0.0, min(level["most_db"], level["to_lufs"] - loudness))
+        limit = 10 ** (level["peak_db"] / 20)
+        leveled = self.folder / "joined-level.mp4"  # the join's existing finally block removes it on failure
+        self.ffmpeg("-i", str(partial), "-map", "0:v:0", "-map", "0:a:0", "-map_metadata", "0",
+                    "-af", f"volume={gain:.6f}dB,alimiter=limit={limit:.9f}:level=false:latency=true",
+                    *self.recipe["join"]["encode"], "-c:v", "copy", str(leveled))
+        leveled.replace(partial)
+
     def _join(self, plan: dict[str, Any]) -> Path:
         """One MP4. Neighbours share ``shared_frames`` frames, which are blended; so is the sound a model made with its clip."""
         try:
@@ -734,6 +768,7 @@ class Maker:
         partial = self.folder / "video.part.mp4"
         frames = self._merge(plan, parts, partial, [*join["encode"], "-metadata", f"comment={self._remark()}"],
                              given if given.is_file() else None).frames
+        self._level_joined(partial)
         made = checks.small_frames(self.config.ffmpeg, partial, 16, 16, kind="gray")
         sound = len(checks.quiet_curve(self.config.ffmpeg, partial)) * 0.02
         if len(made) != frames or abs(sound - frames / self.fps) > 0.1:

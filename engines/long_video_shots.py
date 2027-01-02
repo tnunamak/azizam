@@ -441,6 +441,7 @@ def maker_class(host: Any) -> type:
                 frames = self._cut(plan, parts, partial,
                                    [*self.recipe["join"]["encode"], "-metadata", f"comment={remark}"],
                                    fade=level == 0).frames
+                self._level_joined(partial)
                 made = checks.small_frames(self.config.ffmpeg, partial, 16, 16, kind="gray")
                 sound = len(checks.quiet_curve(self.config.ffmpeg, partial)) * 0.02
                 if len(made) != frames or abs(sound - frames / self.fps) > 0.1:

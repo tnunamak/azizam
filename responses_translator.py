@@ -739,6 +739,20 @@ def to_chat_completions(
     """
     if not isinstance(req, dict):
         raise ResponsesTranslationError("Request body must be a JSON object.")
+    try:
+        return _to_chat_completions(req, prior_messages, tool_mapping, defer_minimal)
+    except ResponsesTranslationError as refusal:
+        # "files_not_accepted" sends the request on to a backup model. A request with another fault besides the file fails
+        # there too, so that fault is the answer: it shows when the same request is read without its files.
+        if refusal.code == "files_not_accepted" and isinstance(req.get("input"), list):
+            _to_chat_completions({**req, "input": _with_earlier_files_marked(req["input"], saved=True)},
+                                 prior_messages, None, defer_minimal)
+        raise
+
+
+def _to_chat_completions(
+    req: dict, prior_messages: Optional[list[dict]], tool_mapping: Optional[ToolMapping], defer_minimal: bool,
+) -> dict:
     tool_mapping = tool_mapping or ToolMapping(req, prior_messages)
 
     for field, what in (

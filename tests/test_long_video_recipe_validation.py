@@ -61,7 +61,7 @@ def limited(**limits):
 
 
 def test_a_recipe_that_works_is_taken_as_it_is(tmp_path, subtests):
-    taken = [VALID, *(recipe(clip__fps=fps) for fps in (23.976, 29.97, 0.5)),
+    taken = [VALID, recipe(join__level_sound={"from_lufs": -60, "to_lufs": -22, "most_db": 26, "peak_db": -1}), *(recipe(clip__fps=fps) for fps in (23.976, 29.97, 0.5)),
              *(limited(**limits) for limits in ({"min": 5.0}, {"max": 6}, {"min": 5, "max": 5}, {"min": 0.5, "max": 7.25},
                                                 {"min": -1, "max": 0}))]
     for given in taken:
@@ -87,6 +87,14 @@ def test_a_recipe_that_would_fail_later_is_refused_with_its_name_and_the_field(t
         (named + r"join\.lift_sound holds from_db",
          [[recipe(join__lift_sound=lift)] for lift in (6, {"to_db": -26}, {"from_db": -20, "to_db": -26, "most_db": 18},
                                                        {"from_db": -50, "to_db": -26, "most_db": 0}, {"from_db": math.nan, "to_db": -26, "most_db": 18})]),
+        (named + r"join\.level_sound holds from_lufs",
+         [[recipe(join__level_sound=level)] for level in (6, {"to_lufs": -22},
+                                                        {"from_lufs": -20, "to_lufs": -22, "most_db": 26, "peak_db": -1},
+                                                        {"from_lufs": -60, "to_lufs": -22, "most_db": 26, "peak_db": -25},
+                                                        {"from_lufs": -60, "to_lufs": -22, "most_db": math.nan, "peak_db": -1})]),
+        (named + r"join\.lift_sound and join\.level_sound cannot be used together",
+         [[recipe(join__lift_sound={"from_db": -50, "to_db": -26, "most_db": 18},
+                  join__level_sound={"from_lufs": -60, "to_lufs": -22, "most_db": 26, "peak_db": -1})]]),
         (named + "needs sizes, and clips longer than their joins",
          [[recipe(clip__frames=[8], join__skip_frames=2, join__shared_frames=3)]]),
         (named + r"checks\[0\]\.min of the check 'flash' is greater than its max",
