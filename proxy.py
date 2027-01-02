@@ -17687,6 +17687,14 @@ ADAPTER_LIBRARY = adapter_upload.Library(
 adapter_choices.UPLOADS = ADAPTER_LIBRARY     # a person's own uploads join the pick-lists built for that person
 
 
+def _forget_engine_copies(asset_id: str, metadata: Mapping[str, Any]) -> None:
+    """A Library item goes: so do the copies an engine was given of it, as an add-on and as an input."""
+    try:
+        ADAPTER_LIBRARY.forget(asset_id, metadata)
+    finally:
+        _let_go_engine_inputs_of(asset_cache_path(asset_id))
+
+
 # Removes a Library item (the member's Delete, and a canceled mesh job's model); it keeps one that has several owners.
 _LIBRARY_ASSET_DELETER = me_media.conservative_asset_deleter(
     metadata_reader=_read_asset_metadata,
@@ -17694,7 +17702,7 @@ _LIBRARY_ASSET_DELETER = me_media.conservative_asset_deleter(
     metadata_path_resolver=_asset_metadata_path,
     metadata_writer=_write_asset_metadata,
     prompt_memory_path=lambda: media_jobs.DB_PATH,
-    on_removed=lambda asset_id, metadata: ADAPTER_LIBRARY.forget(asset_id, metadata),
+    on_removed=lambda asset_id, metadata: _forget_engine_copies(asset_id, metadata),
 )
 
 app.include_router(me_adapters.create_me_adapters_router(
@@ -26158,14 +26166,33 @@ async def _remove_unused_engine_inputs() -> list[str]:
     return await asyncio.to_thread(engine_inputs.remove_unused, folder, json.dumps(queue) + kept, ended)
 
 
+_ENGINE_INPUT_SWEEP_WAKE: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+
+
+def _let_go_engine_inputs_of(source: Path | None) -> None:
+    """A Library file is being deleted: its copies at the engine go with it, in a pass that starts now."""
+    folder = host_memory_admission.engine_inputs_dir() if source is not None and _adapter_engine_local() else None
+    if folder is not None and engine_inputs.let_go_equal(folder, source) and (wake := _ENGINE_INPUT_SWEEP_WAKE) is not None:
+        wake[0].call_soon_threadsafe(wake[1].set)
+
+
 async def _engine_input_sweep_loop() -> None:
-    """Every ``engine_inputs.SWEEP_EVERY_S``: remove the copies no job let go of, or that the queue still named then."""
-    while True:
-        await asyncio.sleep(engine_inputs.SWEEP_EVERY_S)
-        try:
-            await _remove_unused_engine_inputs()
-        except Exception as exc:  # noqa: BLE001 - the next pass tries again
-            print(f"[proxy] input copy sweep pending: {type(exc).__name__}", flush=True)
+    """Every ``engine_inputs.SWEEP_EVERY_S``, and when a Library file with copies is deleted: remove the copies no job let
+    go of, or that the queue still named then."""
+    global _ENGINE_INPUT_SWEEP_WAKE
+    wake = asyncio.Event()
+    _ENGINE_INPUT_SWEEP_WAKE = (asyncio.get_running_loop(), wake)
+    try:
+        while True:
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(wake.wait(), engine_inputs.SWEEP_EVERY_S)
+            wake.clear()
+            try:
+                await _remove_unused_engine_inputs()
+            except Exception as exc:  # noqa: BLE001 - the next pass tries again
+                print(f"[proxy] input copy sweep pending: {type(exc).__name__}", flush=True)
+    finally:
+        _ENGINE_INPUT_SWEEP_WAKE = None
 
 
 _EPHEMERAL_MEDIA_JOB_PAYLOADS: dict[str, dict[str, Any]] = {}
