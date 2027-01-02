@@ -1032,12 +1032,12 @@ def test_mixed_video_listing_keeps_legacy_and_durable_rows_when_engine_unavailab
     run(tmp_path, exercise)
 
 
-
 @pytest.mark.parametrize("state", ["disabled", "maintenance", "draining"])
 @pytest.mark.parametrize("prefix", ["/v1", "/openai/v1"])
 def test_paused_creation_preserves_every_mixed_page_and_finished_video(tmp_path, state, prefix):
     """Both stores share one cursor even when creating work is unavailable."""
     import proxy
+    pause_check = proxy._service_availability_response
 
     async def exercise(w):
         # Interleave two historical records with two completed durable jobs, so
@@ -1055,6 +1055,7 @@ def test_paused_creation_preserves_every_mixed_page_and_finished_video(tmp_path,
         service = proxy._graph_service_id(proxy._VIDEO_GRAPH_CAPABILITY)
         w.rig.monkeypatch.setattr(proxy, "_operator_service_availability_overrides",
                                  lambda: {service: {"state": state}})
+        w.rig.monkeypatch.setattr(proxy, "_service_availability_response", pause_check)      # the rig turns it off
         route = prefix + "/videos"
         submissions = list(w.engine.prompt_ids)
 

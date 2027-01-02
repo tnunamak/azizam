@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from gateway import availability_reasons, receipt_store, service_registry
+from gateway import availability_reasons, receipt_store, service_registry, workflow_graph_files
 from gateway.availability_reasons import FILE_MISSING, NOT_CONNECTED
 from gateway.capabilities import Capability, resolve_capability_targets
 from gateway.discovery import WorkflowRecord
@@ -428,13 +428,14 @@ def _binding_file_gaps(record: WorkflowRecord, inventories: Mapping[str, Any] | 
         service = str(named) if named else workflow_engine(service_records, str(key), record.id)
         if service is None:
             continue
-        missing = required_files_missing(spec.get("requires") if isinstance(spec, Mapping) else None,
-                                         (inventories or {}).get(service))
+        inventory = (inventories or {}).get(service)
+        missing = (required_files_missing(workflow_graph_files.effective_requires(record.contract, str(key), spec, record),
+                                          inventory) if inventory is not None else [])
         out.append((service, missing))
     return out
 
 
-def lacking_files(contract: Mapping[str, Any], inventories: Mapping[str, Any] | None) -> list[dict[str, str]]:
+def lacking_files(contract: Mapping[str, Any], inventories: Mapping[str, Any] | None, record: WorkflowRecord | None = None) -> list[dict[str, str]]:
     """What the bindings of a workflow's ``contract`` lack, when every one of them is judged by a fresh node list and
     lacks something; else ``[]``. A workflow that can run on several engines runs where it is not lacking, so one binding that is not
     judged, or finds everything, keeps it available."""
@@ -444,7 +445,9 @@ def lacking_files(contract: Mapping[str, Any], inventories: Mapping[str, Any] | 
     found: list[dict[str, str]] = []
     for key, spec in bindings.items():
         service_id = str(spec.get("service") or key) if isinstance(spec, Mapping) else str(key)
-        missing = required_files_missing(spec.get("requires") if isinstance(spec, Mapping) else None, inventories.get(service_id))
+        inventory = inventories.get(service_id)
+        missing = (required_files_missing(workflow_graph_files.effective_requires(contract, str(key), spec, record),
+                                          inventory) if inventory is not None else [])
         if not missing:
             return []
         found += [item for item in missing if item not in found]

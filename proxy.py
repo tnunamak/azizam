@@ -7500,39 +7500,13 @@ def _graph_workflow_artifact_for_model(model_name: str, intent: str | None = Non
 
 
 def _resolve_workflow_artifact_path(record: Any, artifact: str) -> Path:
-    if artifact.startswith("package://"):
-        return _resolve_package_artifact_path(record, artifact.removeprefix("package://").lstrip("/"))
-    path = Path(artifact)
-    if path.is_absolute():
-        return path
-
-    project_relative = (Path(__file__).resolve().parent / path).resolve()
-    if project_relative.exists():
-        return project_relative
-
-    source_path = Path(getattr(record, "source_path", "") or "")
-    if str(source_path):
-        base = source_path if source_path.is_dir() else source_path.parent
-        return (base / path).resolve()
-    return project_relative
+    from gateway.workflow_graph_files import resolve_artifact
+    return resolve_artifact(record, artifact)
 
 
 def _resolve_package_artifact_path(record: Any, relative: str) -> Path:
-    """A ``package://`` artifact is the file the package review hashed: it resolves only beneath the record's package root
-    (``source_path``, the package folder, or the folder of a manifest file in it), never a same-named project file, and a
-    path that leaves that root (``..``, a symlink) is refused."""
-    source_path = Path(getattr(record, "source_path", "") or "")
-    if not str(source_path) or str(source_path) == "." or not (source_path.is_dir() or source_path.is_file()):
-        # A package folder that is gone is not read as a manifest file: its parent holds other packages.
-        raise ValueError(f"package artifact {relative!r} has no package root")
-    try:
-        root = (source_path if source_path.is_dir() else source_path.parent).resolve()
-        resolved = (root / relative).resolve()
-    except (RuntimeError, OSError) as exc:  # a symlink loop or an unreadable link inside the package
-        raise ValueError(f"package artifact {relative!r} cannot be resolved ({type(exc).__name__})") from exc
-    if not resolved.is_relative_to(root):
-        raise ValueError(f"package artifact {relative!r} is outside its package root")
-    return resolved
+    from gateway.workflow_graph_files import resolve_package_artifact
+    return resolve_package_artifact(record, relative)
 
 
 def _graph_job_envelope(
@@ -32731,7 +32705,7 @@ def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
         length = (manifest.get("inputs") or {}).get("duration") or {}
         entry = snapshot.get(workflow_id) if workflow_id else None
         if (workflow_id is None or _closed_workflow_reason(workflow_id) or (entry is not None and not entry.published)
-                or lacking_files(manifest, inventories)):
+                or lacking_files(manifest, inventories, GATEWAY_WORKFLOW_REGISTRY.get(workflow_id))):
             continue
         if not discovery_allows(auth_context.identity, make_policy_request(
             protocol="openai.audio", intent=INTENT_AUDIO_GENERATE,

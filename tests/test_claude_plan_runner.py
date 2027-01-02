@@ -201,6 +201,75 @@ def test_connect_without_the_binary_is_a_named_refusal(env, monkeypatch):
     assert refused.value.code == "plan_runner_unavailable"
 
 
+def test_cancelled_status_check_reaps_its_program(env, monkeypatch):
+    env.scenario(status_delay=0.5)
+
+    async def check():
+        started = asyncio.Event()
+        children = []
+        spawn = asyncio.create_subprocess_exec
+
+        async def capture(*args, **kwargs):
+            child = await spawn(*args, **kwargs)
+            children.append(child)
+            started.set()
+            return child
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", capture)
+        handle = cli_sign_in.runner_handle(KIND, env.store.state_dir())
+        task = asyncio.create_task(cli_sign_in.read_status(KIND, handle))
+        try:
+            await started.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert children[0].returncode is not None
+            assert children[0].stdout.at_eof()
+        finally:
+            # The stand-in ends naturally even when this assertion fails.
+            for child in children:
+                await child.communicate()
+
+    run(check())
+
+
+def test_control_answer_drains_its_program_output(env, monkeypatch):
+    env.scenario(control_tail_bytes=1_000_000)
+
+    async def check():
+        children = []
+        spawn = asyncio.create_subprocess_exec
+
+        async def capture(*args, **kwargs):
+            # Make pipe backpressure deterministic after the first small reply.
+            kwargs["limit"] = 2048
+            child = await spawn(*args, **kwargs)
+            children.append(child)
+            readline = child.stdout.readline
+
+            async def first_line():
+                line = await readline()
+                await asyncio.sleep(0.05)
+                return line
+
+            monkeypatch.setattr(child.stdout, "readline", first_line)
+            return child
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", capture)
+        handle = cli_sign_in.runner_handle(KIND, env.store.state_dir())
+        try:
+            answer = await asyncio.wait_for(
+                claude_code_runner.RUNNER._ask(KIND, SimpleNamespace(value=handle), {"subtype": "initialize"}), 2)
+            assert answer is not None
+            assert children[0].returncode is not None
+            assert children[0].stdout.at_eof()
+        finally:
+            for child in children:
+                await child.communicate()
+
+    run(check())
+
+
 def test_the_owner_status_offers_browser_sign_in_without_a_home(env):
     view = run(env.service.status_one("claude"))
     assert view["status"] == "not_connected" and view["sign_in"] == "browser"
