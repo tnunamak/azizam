@@ -207,3 +207,15 @@ def test_a_file_on_the_responses_form_is_refused_with_the_code_that_a_list_goes_
     assert (response.status_code, json.loads(text)["error"]["code"]) == (400, "files_not_accepted")
     assert router.models == []
     assert model_fallbacks.moves_on(400, "files_not_accepted", first=True)
+
+
+def test_a_long_error_of_a_stream_keeps_its_code():
+    import httpx
+    body = json.dumps({"error": {"message": "x" * 20_000, "code": "model_loading"}}).encode()
+
+    async def read():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(503, content=body)))
+        upstream = await client.send(client.build_request("POST", "http://engine.test/"), stream=True)
+        await proxy._drain_streaming_upstream_error(client, upstream, fallback="failed")
+        return upstream.extensions["refusal_code"]
+    assert asyncio.run(read()) == "model_loading"
