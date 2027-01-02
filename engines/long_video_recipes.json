@@ -623,7 +623,7 @@
         "ask": "This picture is the master picture of a short film with cuts. The same person, in the same clothes, in the same place, is in every shot; only the framing and the action change. The wish of the person: {wish}\nGive exactly {count} shots that together last about {total} seconds, so the film still reaches {seconds} seconds if two shots are left out. Each shot lasts {low} to {high} seconds and holds one action only. The first shot is this picture itself, unchanged: describe its framing and what it shows. Later shots may be closer, wider, or from another side, but nobody new enters, nothing is added or taken away, and the light stays the same. Say what is there, never what is not; no text.\nAnswer only with JSON: {\"shots\": [{\"seconds\": 7, \"framing\": \"a wide shot from the front\", \"picture\": \"what the first picture of the shot shows, in one sentence\", \"move\": \"the one action of the shot, in one sentence\"}]}",
         "ask_again": "That list could not be used: {problem}. Answer again with only the JSON, exactly as asked.",
         "edit_prompt": "Make a new picture of the same person, with the same face, hair, clothes and place, in the same light: {framing}. The picture shows: {picture} Keep everything else as it is in the given picture. No text.",
-        "clip_prompt": "{framing}. {move} The same person, clothes and place throughout; the camera holds this framing.\n\nAudio: a quiet sound bed that fits the place, the same under the whole film.",
+        "clip_prompt": "{framing}. {move} The same person, clothes and place throughout; the camera holds this framing.\n\nAudio: the natural sound of this place and of what is done in it, clear and steady.",
         "target_seconds": 7.5,
         "extra_shots": 2,
         "min_shots": 8,
@@ -635,6 +635,7 @@
           "inputs": {"steps": 25, "reference_resolution": 1024}
         },
         "picture_min_spread": 4,
+        "spares_last": true,
         "stop_after_pictures": false
       },
       "clip": {
@@ -647,7 +648,6 @@
       },
       "checks": [
         {"measure": "start_distance", "max": 9, "hard": true, "says": "it does not start on the picture"},
-        {"measure": "from_outside", "max": 14, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "hard": true, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 60, "says": "it leaves the framing of the picture"},

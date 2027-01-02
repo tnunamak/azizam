@@ -224,14 +224,17 @@ story, because no shot has to come back to where it began.
    named in its report — so a person can look at them before the long part runs. Turning the setting off and sending
    the same request again makes the pictures again, because the recipe is part of what makes a request the same one.
 3. **One clip per shot**, starting on that shot's picture, with no end picture. The checks are the loop's checks
-   without the ones that compare the end with the picture, which a shot must not pass. Two limits differ: movement is
+   without the ones that compare the end with the picture, which a shot must not pass, and without the one for the border:
+   in the first film (1 January 2027) it took every arm and every move of the camera for something from outside, and 18 of 28
+   clips were made for nothing. Two limits differ: movement is
    a hard fault, because a shot that does not move is the one thing this chain exists to avoid, and the farthest
    moment may go much farther from the picture, because a person who walks leaves the framing on purpose. A bad clip
    is made again with another seed, up to the recipe's tries. A shot with soft faults only keeps its best try, faults
    named; a shot that stays bad is left out if the film still reaches the ordered length, and the report names it and
-   why. If too many shots are left out, the job ends in plain words and keeps the good shots.
+   why. The shots that the length does not need wait until last (`shots.spares_last`), those whose picture is most like the shot
+   beside them first, and are made only when another one fails. If too many shots are left out, the job ends in plain words and keeps the good shots.
 4. **Hard cuts**, one length exact to the frame: the kept frames of the shots that are in the film, no frame shared
-   and none blended. One quiet sound bed under the whole: each clip's own sound at an even loudness, as in a loop,
+   and none blended. The natural sound of the place under the whole: each clip's own sound at an even loudness, as in a loop,
    faded over a few frames at each cut so the bed does not click. A clip without sound gets silence. The file is
    called ready only when it has exactly the expected frames and a sound of the same length.
 5. **A restart goes on where it stopped** and makes nothing twice: the plan, the pictures and the clips stay in the
