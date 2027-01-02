@@ -614,7 +614,6 @@
       "id": "film-with-cuts",
       "name": "Film with cuts, one minute",
       "kind": "shots",
-      "offered": false,
       "sound": "none",
       "seconds": {"min": 40, "default": 62, "max": 90},
       "sizes": [[960, 512], [512, 960], [704, 704]],

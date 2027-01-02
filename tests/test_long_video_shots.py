@@ -301,10 +301,10 @@ def test_a_cancel_stops_the_picture_at_the_gateway_and_drops_the_work(tmp_path, 
         assert client.get(f"/v1/jobs/{job_id}").status_code == 404
 
 
-def test_the_shipped_film_recipe_loads_switched_off_and_a_bad_one_is_refused(tmp_path, subtests):
+def test_the_shipped_film_recipe_loads_and_a_bad_one_is_refused(tmp_path, subtests):
     recipes = service.load_recipes(service.RECIPES)
     film = recipes["film-with-cuts"]
-    assert film["kind"] == "shots" and film["offered"] is False
+    assert film["kind"] == "shots" and film.get("offered", True)
     assert film["shots"]["stop_after_pictures"] is False
     assert not any(rule["measure"].startswith("end_") for rule in film["checks"])
 

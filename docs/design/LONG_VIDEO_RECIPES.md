@@ -14,7 +14,7 @@ engine side were measured per clip (October 2026, RTX 3090).
 | Still subject: portrait, animal, landscape, product | Loops on one picture: `still-minute` (LTX 2.5), or `still-minute-fine` (MiniMax H3) | Built. `still-minute` has made a 66-second film; the first run of the other is open. Only `still-minute` is offered unless you name the other |
 | One person who speaks or sings to a sound | The same loop, each clip moved by its own part of the sound: `voice-minute`, `voice-minute-fine` | Built, not offered unless you name them (`offered: false`). First run open; lips are the risk |
 | Movement: a walk, a ride, a camera that travels | None that works unattended today | Not built. One candidate, see below |
-| A film with cuts | Shots made separately from one master picture, then hard cuts: `film-with-cuts` | Built, not offered unless you name it (`offered: false`). One film made (1 January 2027), see below; people report "watchable, not flawless", with retakes chosen by hand |
+| A film with cuts | Shots made separately from one master picture, then hard cuts: `film-with-cuts` | Built and offered. Two films made (1 January 2027), see below; people report "watchable, not flawless", with retakes chosen by hand |
 
 ## Why a loop on one picture
 
@@ -205,8 +205,8 @@ Until then a long walk is best shown as a film with cuts.
 
 ## A film with cuts
 
-`film-with-cuts` is built and stays switched off (`offered: false`) until it has been tried on a graphics card. It
-takes one picture and a sentence. The present loop can only hold one pose; this chain can walk, turn, and tell a small
+`film-with-cuts` is offered since the second film made on a graphics card (1 January 2027: 63 seconds for 60 ordered, 32
+minutes, the same person and room in all eight shots, close and wide views). It takes one picture and a sentence. The present loop can only hold one pose; this chain can walk, turn, and tell a small
 story, because no shot has to come back to where it began.
 
 1. **A shot list** from a model that sees the picture: 8 to 14 shots of 5 to 10 seconds, one action each, each with its

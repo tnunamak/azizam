@@ -233,6 +233,6 @@ def test_a_shipped_recipe_asks_for_no_movement_of_hands_or_loose_things(name):
     assert not [move for move in words["moves"] if any(word in move.lower() for word in ("hand", "finger", "loose", "breeze", "wind"))]
 
 
-def test_only_the_recipe_that_everybody_may_use_is_offered_without_being_named():
+def test_only_recipes_that_everybody_may_use_are_offered_without_being_named():
     """The others need a licence that covers you, or a first good run; the owner names them in the config of the service."""
-    assert [name for name, recipe in RECIPES.items() if recipe.get("offered", True)] == ["still-minute"]
+    assert [name for name, recipe in RECIPES.items() if recipe.get("offered", True)] == ["still-minute", "film-with-cuts"]
