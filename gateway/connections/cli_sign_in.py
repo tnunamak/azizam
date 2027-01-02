@@ -113,7 +113,7 @@ async def read_status(kind: SubscriptionKind, handle: RunnerHandle) -> dict[str,
     finally:
         if process.returncode is None:
             try:
-                process.kill()
+                os.killpg(process.pid, signal.SIGKILL)      # its own session: a helper it started goes too
             except ProcessLookupError:
                 pass
         await _discard_output(process.stdout)
