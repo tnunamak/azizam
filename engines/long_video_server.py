@@ -1123,6 +1123,8 @@ class Handler(BaseHTTPRequestHandler):
             if job.state == "ready" and repeated:
                 verb = "is" if repeated == 1 else "are"
                 remark = {"remark": f"{repeated} of {report['parts']} parts {verb} repeated."}
+            elif job.state == "failed" and job.error:
+                remark = {"remark": job.error}
             self._json(200, {"state": job.state, "files": [RESULT] if job.state == "ready" else [], "report": report,
                              **remark,
                              **({"error": {"message": job.error}} if job.error else {})})
