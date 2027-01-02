@@ -3,10 +3,13 @@ import pytest
 
 import proxy
 from gateway import stable_aliases
+from tests.support import access as acc
+from tests.registry_test_helpers import write_service_registry_for_test
 from tests.support.config_snapshot import section_published
 from tests.support.fake_upstream import fake_upstreams  # noqa: F401 - fixture
 from tests.support.gateway import register_litellm
 from tests.test_model_fallbacks_http import ROUTES, router, send  # noqa: F401 - fixture
+from tests.test_model_route_dispatch import graph
 
 RULES = {"chat": {"stable": {"fast": "model-a"}, "openai": [{"match": "acme-*", "to": "fast"}]}}
 CHAT = [path for path in ROUTES if path != "/v1/completions"]
@@ -39,11 +42,20 @@ def test_any_other_unknown_name_still_gets_the_households_model(listed, name):
     assert response.status_code == 200 and listed.models == ["model-a"], text
 
 
-def test_a_model_that_the_caller_may_not_see_is_not_named(listed, monkeypatch):
-    seen = proxy._category_entry_visible
-    monkeypatch.setattr(proxy, "_category_entry_visible", lambda auth, entry: entry["id"] != "acme-large-5-6" and seen(auth, entry))
-    response, text = send("/v1/chat/completions", model="acme-large-5.6")
-    assert response.status_code == 200 and "5-6" not in text and listed.models == ["model-a"]
+@pytest.mark.parametrize("plan, told", [
+    (acc.everything(connections=frozenset({"chatgpt-owner"})), True),
+    (acc.everything(connections=frozenset(), paid_providers=frozenset()), False),                                     # not the owner's cloud plan
+    (acc.plan_for(models=["model-a", "fast"], connections=["chatgpt-owner"]), False),      # not this model
+], ids=["holds it", "no connection", "other models"])
+def test_only_a_caller_who_may_use_the_model_is_told_its_name(router, plan, told):  # noqa: F811
+    write_service_registry_for_test(
+        {"services": {**proxy.ADMIN_STORE.get_service_registry()["services"], **graph()}}, path=proxy.ADMIN_STORE.path)
+    proxy.reload_runtime_config()
+    rules = {"chat": {"stable": {"fast": "model-a"}, "openai": [{"match": "logical*", "to": "fast"}]}}
+    with section_published("model_aliases", rules), acc.authenticated(acc.identity(plan)):
+        response, text = send("/v1/chat/completions", model="logical.test")
+    assert (response.status_code, "logical-test" in text) == ((404, True) if told else (200, False)), text
+    assert router.models == ([] if told else ["model-a"])
 
 
 def test_only_signs_between_the_parts_may_differ():
