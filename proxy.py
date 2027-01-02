@@ -40269,19 +40269,23 @@ _OPENAPI_INPUTS: list[str] = [""]
 def _gateway_openapi() -> dict[str, Any]:
     """FastAPI's schema plus the typed native workflow surface.
 
-    The schema is cached, but the alias tables and video limits it lists can change while the gateway runs (an
-    owner edits an alias), so the cache holds only while those inputs are the same.
+    The schema is cached, but the alias tables, the video limits and the workflows it lists can change while the gateway
+    runs (an owner edits an alias or a category), so the cache holds only while those inputs are the same.
     """
     aliases = _gateway_aliases_provider()
     registry_view = GATEWAY_REGISTRY_PROVIDER.current()
-    records = SnapshotRegistry(registry_view, published_only=True).records()
+    # Anyone may read this page, so it names no workflow that a category keeps from somebody without a plan.
+    records = [record for record in SnapshotRegistry(registry_view, published_only=True).records()
+               if category_enforcement.visible(None, make_policy_request(
+                   workflow=record.id, model=str(record.contract.get("compatibility_name") or "") or None))]
     limits = workflow_video_limits(records, config.get("videos"))
     # An operation an enabled engine declares is a submit intent too, so the engine records are an input of the document.
     declared_intents = declared_operation_job.intents(ADMIN_STORE.get_service_registry())
     image_limit = _max_images_per_request()
     identity_profile = identity_scene.load_profile(overrides=_identity_cfg().get("profile") or {})
     identity_fields = identity_api.profile_fields(identity_profile)
-    inputs = json.dumps([aliases, limits, registry_view.digest, declared_intents, image_limit, identity_fields], sort_keys=True, default=str)
+    inputs = json.dumps([aliases, limits, registry_view.digest, [record.id for record in records], declared_intents, image_limit,
+                         identity_fields], sort_keys=True, default=str)
     if app.openapi_schema and _OPENAPI_INPUTS[0] == inputs:
         return app.openapi_schema
     app.openapi_schema = None
