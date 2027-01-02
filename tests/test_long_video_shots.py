@@ -20,6 +20,7 @@ import pytest
 
 from engines import long_video_checks as checks
 from engines import long_video_server as service
+from engines import long_video_shots as shots
 from tests.support.fake_upstream.clip_gateway import ClipGateway, make_clip
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="the service joins and measures with ffmpeg")
@@ -301,10 +302,10 @@ def test_a_cancel_stops_the_picture_at_the_gateway_and_drops_the_work(tmp_path, 
         assert client.get(f"/v1/jobs/{job_id}").status_code == 404
 
 
-def test_the_shipped_film_recipe_loads_switched_off_and_a_bad_one_is_refused(tmp_path, subtests):
+def test_the_shipped_film_recipe_loads_and_a_bad_one_is_refused(tmp_path, subtests):
     recipes = service.load_recipes(service.RECIPES)
     film = recipes["film-with-cuts"]
-    assert film["kind"] == "shots" and film["offered"] is False
+    assert film["kind"] == "shots" and film.get("offered", True)
     assert film["shots"]["stop_after_pictures"] is False
     assert not any(rule["measure"].startswith("end_") for rule in film["checks"])
 
@@ -334,3 +335,16 @@ def test_the_shipped_film_recipe_loads_switched_off_and_a_bad_one_is_refused(tmp
     for recipe, says in refused:
         with subtests.test(says=says), pytest.raises(ValueError, match=says):
             load(recipe)
+
+
+@pytest.mark.parametrize("ordered,lengths", [(40, [6, 7, 6, 7, 7, 7, 7, 6]), (62, [7] * 6 + [6] + [7] * 4), (62, [5] * 11), (40, [2, 30] * 4)])
+def test_shots_that_are_together_too_short_are_made_longer_and_not_refused(ordered, lengths):
+    """1 January 2027: a film was given up because the model's lengths did not add up; the first two lists are its own."""
+    recipe = service.load_recipes(service.RECIPES)["film-with-cuts"]
+    planned = shots.planned_shots(recipe, ordered)
+    assert planned == len(lengths)
+    answer = json.dumps({"shots": [{"seconds": seconds, "framing": "a", "picture": "b", "move": "c"} for seconds in lengths]})
+    made = shots.read_shot_list(answer, recipe, planned, ordered * FPS)
+    needed = sum(sorted(shot["kept"] for shot in made)[:planned - recipe["shots"]["extra_shots"]])
+    assert ordered * FPS <= needed < ordered * FPS + 25  # enough, and at most one step more than that
+    assert {shot["frames"] for shot in made} <= set(recipe["clip"]["frames"])

@@ -200,7 +200,7 @@ class HttpV1Executor:
                 clean.append(value)
             handles = tuple(clean)
         remark = None
-        if state == "succeeded" and poll.remark_segments is not None:
+        if state in ("succeeded", "failed") and poll.remark_segments is not None:
             candidate = plain_remark(pointer.get(parsed, poll.remark_segments))
             # A service-authored remark must not include connection credentials.
             if candidate is not None and _scrub(candidate, _secrets(conn)) == candidate:

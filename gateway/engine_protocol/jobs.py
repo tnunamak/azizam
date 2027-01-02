@@ -352,6 +352,11 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
                             if scope is not None:
                                 scope.completed("protocol job observed terminal")
                             # status.detail is what the engine said about the failure; it stays in the status and out of the error (decision D44).
+                            # Only a remark, which the description declares as written for people, is passed on as advice.
+                            if status.state == JobState.failed and status.remark is not None:
+                                failed = UpstreamError(502, 'The upstream job did not succeed.', advice=status.remark)
+                                failed.code = 'upstream_job_failed'
+                                raise failed
                             raise ProtocolError('The upstream job did not succeed.', code='upstream_job_failed')
                     await _pause(wake, interval_s)
         except _PersistedCancel:

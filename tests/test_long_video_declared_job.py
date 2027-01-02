@@ -34,7 +34,7 @@ ENGINE_ADDRESS = "127.0.0.1:18345"
 class LongVideoEngine(SmellEngine):
     def __init__(self) -> None:
         super().__init__()
-        self.state, self.submits, self.cancels = "ready", [], []
+        self.state, self.submits, self.cancels, self.failure = "ready", [], [], "The shot list could not be written. Send it again."
 
     async def _reply(self, send, status, content, media_type="application/json"):
         await send({"type": "http.response.start", "status": status,
@@ -58,7 +58,8 @@ class LongVideoEngine(SmellEngine):
         elif (method, path) == ("GET", "/v1/jobs/long-1"):
             await self._reply(send, 200, json.dumps({
                 "state": self.state, "files": ["video"] if self.state == "ready" else [], "report": {"parts": 14},
-                **({"remark": "3 of 14 parts are repeated."} if self.state == "ready" else {})}).encode())
+                **({"remark": "3 of 14 parts are repeated."} if self.state == "ready" else {}),
+                **({"remark": self.failure, "error": {"message": "secret /home/somebody"}} if self.state == "failed" else {})}).encode())
         elif (method, path) == ("GET", "/v1/jobs/long-1/files/video"):
             await self._reply(send, 200, mp4_bytes(), "video/mp4")
         elif (method, path) == ("DELETE", "/v1/jobs/long-1"):
@@ -111,6 +112,15 @@ def test_a_picture_from_the_library_becomes_one_video_in_the_library(rig):
     (sent,) = engine.submits
     assert sent["image"] == PNG and sent["model"] == b"still-minute" and sent["prompt"] == b"a calm evening"
     assert sent["seconds"] == b"62" and "sound" not in sent
+
+
+@pytest.mark.parametrize("says,shown", [("The shot list could not be written. Send it again.",) * 2, ("see /home/somebody", "The engine job failed")])
+def test_a_failed_video_says_why_in_the_words_of_the_service(rig, says, shown):
+    gateway, engine, app_id, key = rig  # noqa: F811
+    engine.state, engine.failure = "failed", says
+    with gateway.client() as public:
+        job = wait(public, key, submit(public, key, compose(picture_in_library(app_id))).json())
+    assert job["status"] == "failed" and shown in json.dumps(job["error"]) and "somebody" not in json.dumps(job), job
 
 
 def test_a_cancel_reaches_the_service(rig):
@@ -233,6 +243,6 @@ def test_a_shipped_recipe_asks_for_no_movement_of_hands_or_loose_things(name):
     assert not [move for move in words["moves"] if any(word in move.lower() for word in ("hand", "finger", "loose", "breeze", "wind"))]
 
 
-def test_only_the_recipe_that_everybody_may_use_is_offered_without_being_named():
+def test_only_recipes_that_everybody_may_use_are_offered_without_being_named():
     """The others need a licence that covers you, or a first good run; the owner names them in the config of the service."""
-    assert [name for name, recipe in RECIPES.items() if recipe.get("offered", True)] == ["still-minute"]
+    assert [name for name, recipe in RECIPES.items() if recipe.get("offered", True)] == ["still-minute", "film-with-cuts"]

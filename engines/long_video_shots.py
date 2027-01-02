@@ -143,8 +143,9 @@ def read_shot_list(answer: str, recipe: dict[str, Any], planned: int, ordered_fr
         if not isinstance(shot, dict):
             raise ValueError(f"shot {number} is not an object")
         seconds = shot.get("seconds")
-        if not _finite(seconds) or not low <= seconds <= high:
+        if not _finite(seconds):
             raise ValueError(f"shot {number} must last {low:g} to {high:g} seconds")
+        seconds = min(high, max(low, seconds))
         words = {}
         for name in ("framing", "picture", "move"):
             value = shot.get(name)
@@ -153,9 +154,15 @@ def read_shot_list(answer: str, recipe: dict[str, Any], planned: int, ordered_fr
             words[name] = " ".join(value.split())
         frames = min(clip["frames"], key=lambda count: abs(count - skip - seconds * fps))
         made.append({**words, "seconds": seconds, "frames": frames, "kept": frames - skip})
-    spare = sorted((shot["kept"] for shot in made), reverse=True)[:shots["extra_shots"]]
-    if sum(shot["kept"] for shot in made) - sum(spare) < ordered_frames:
-        raise ValueError("the shots together are too short: leaving out the spare ones must still reach the length")
+    # A model chooses what happens; the sum is done here. While the film would be too short without its longest (spare)
+    # shots, the shortest shot takes the next length the workflow can make.
+    while sum(sorted(shot["kept"] for shot in made)[:planned - shots["extra_shots"]]) < ordered_frames:
+        longer = [(shot["frames"], index, step) for index, shot in enumerate(made)
+                  for step in sorted(clip["frames"]) if step > shot["frames"] and step - skip <= high * fps]
+        if not longer:
+            raise ValueError("the shots together are too short: leaving out the spare ones must still reach the length")
+        _, index, step = min(longer)
+        made[index].update(frames=step, kept=step - skip, seconds=round((step - skip) / fps, 2))
     return made
 
 
