@@ -14,10 +14,12 @@ name, so that a repeated request is still the same request. Two jobs may then sh
 A job that ends lets its copies go at once (``let_go``). What no job lets go of (a request without a job, a worker that was
 cancelled, a gateway that stopped) goes by its age: ``DONE_S`` after a prompt that named it was last sent or seen in the
 queue, else ``IDLE_S`` after the upload, which is longer than a job may wait for memory between its upload and its prompt.
+A file deleted from the Library takes its copies with it (``let_go_equal``).
 """
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import re
 import threading
@@ -104,6 +106,27 @@ def let_go(job_id: str) -> bool:
         _forget_old(now)
         _FREE.update(dict.fromkeys(names, now))
         return bool(names)
+
+
+def let_go_equal(folder: Path, source: Path) -> bool:
+    """``source`` is being deleted from the Library: its copies in ``folder`` are free, whoever asked for them. True when
+    there are any. ``remove_unused`` still keeps one that a job or the engine's queue names. A fresh copy that no prompt
+    named yet belongs to a request on its way; that one goes by its age."""
+    if folder.is_symlink() or not folder.is_dir() or not source.is_file():
+        return False
+    size, now = source.stat().st_size, time.time()
+    equal = []
+    for path in folder.iterdir():
+        try:
+            if (_NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file() and path.stat().st_size == size
+                    and filecmp.cmp(path, source, shallow=False)):
+                equal.append((path.name, path.stat().st_mtime))
+        except FileNotFoundError:       # a pass removed it meanwhile
+            continue
+    with _LOCK:
+        free = [name for name, written in equal if name in _SENT or now - max(written, _USED.get(name, 0.0)) > DONE_S]
+        _FREE.update(dict.fromkeys(free, now))
+    return bool(free)
 
 
 def holders() -> set[str]:

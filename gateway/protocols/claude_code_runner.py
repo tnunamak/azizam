@@ -895,6 +895,19 @@ def _responses_usage(usage: Any) -> dict[str, Any] | None:
             "total_tokens": fresh + written + read + output}
 
 
+async def _reap_process(process: asyncio.subprocess.Process) -> None:
+    # Waiting for exit alone can leave a paused output pipe (and its transport) behind.
+    if process.stdin is not None:
+        process.stdin.close()
+    if process.stdout is not None:
+        while await process.stdout.read(4096):
+            pass
+    await process.wait()
+    if process.stdin is not None:
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            await process.stdin.wait_closed()
+
+
 class _Headers(dict):
     pass
 
@@ -931,6 +944,7 @@ class _Run:
         self._runner, self._kind, self._payload, self._credential = runner, kind, payload, credential
         self._busy = busy
         self._process: asyncio.subprocess.Process | None = None
+        self._output_lock = asyncio.Lock()
         self._prompt_file: Path | None = None
         self._released = busy  # a busy run never held a slot
         self._closed = False
@@ -1000,20 +1014,22 @@ class _Run:
         self._parked = False
         self._runner._parks.pop(id(self), None)  # before any wait: no request may continue a run that is ending
         process = self._process
-        if process is not None and process.returncode is None and patience > 0:
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(process.wait(), patience)
         if process is not None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, signal.SIGTERM)
             try:
-                await asyncio.wait_for(process.wait(), self._budget("kill_grace_seconds"))
-            except asyncio.TimeoutError:
+                if process.returncode is None and patience > 0:
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(process.wait(), patience)
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(process.wait(), self._budget("kill_grace_seconds"))
+            finally:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(process.pid, signal.SIGKILL)
-                await process.wait()
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, signal.SIGKILL)
+                async with self._output_lock:
+                    await _reap_process(process)
+                if self._process is process:
+                    self._process = None
         self._process = None
         if self._park is not None:
             self._park.fail_all("Tool run ended")
@@ -1249,7 +1265,8 @@ class _Run:
                     yield self._failed("runner_timeout")
                 return
             try:
-                line = await asyncio.wait_for(process.stdout.readline(), remaining)
+                async with self._output_lock:
+                    line = await asyncio.wait_for(process.stdout.readline(), remaining)
             except asyncio.TimeoutError:
                 continue
             except (ValueError, asyncio.LimitOverrunError):
@@ -1805,7 +1822,7 @@ class ClaudeCodeRunner:
             if process.returncode is None:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
+            await _reap_process(process)
 
     def usage_read_seconds(self, kind: SubscriptionKind) -> int | None:
         """How long the plan's numbers may stand before they are asked for again; None when this kind cannot be asked."""

@@ -1030,3 +1030,79 @@ def test_mixed_video_listing_keeps_legacy_and_durable_rows_when_engine_unavailab
         assert (failed["status"], failed["error"]) == ("failed", "The engine forgot it.")
 
     run(tmp_path, exercise)
+
+
+@pytest.mark.parametrize("state", ["disabled", "maintenance", "draining"])
+@pytest.mark.parametrize("prefix", ["/v1", "/openai/v1"])
+def test_paused_creation_preserves_every_mixed_page_and_finished_video(tmp_path, state, prefix):
+    """Both stores share one cursor even when creating work is unavailable."""
+    import proxy
+
+    async def exercise(w):
+        # Interleave two historical records with two completed durable jobs, so
+        # both pages contain both kinds of row in either direction.
+        old_first = legacy_video_record(w, "pause-first")
+        w.now += 10
+        first = await w.create()
+        await drive(w, first, "completed")
+        w.now += 10
+        old_second = legacy_video_record(w, "pause-second")
+        w.now += 10
+        second = await w.create()
+        await drive(w, second, "completed")
+
+        paused = {service: {"state": state} for service in proxy.config["backends"]}     # the engine that makes the video is one of them
+        w.rig.monkeypatch.setattr(proxy, "_operator_service_availability_overrides", lambda: paused)
+        route = prefix + "/videos"
+        submissions = list(w.engine.prompt_ids)
+
+        async def refused():
+            response = await w.call("POST", route, json_body={"prompt": "paused example", "model": MODEL})
+            assert response.status_code == 503, response.text
+            error = response.json()["error"]
+            assert error["message"].strip()
+            assert w.engine.prompt_ids == submissions
+            return {field: error.get(field) for field in ("message", "type", "code", "reason")}
+
+        refusal_before = await refused()
+        ascending = [old_first, first, old_second, second]
+        for order, expected in (("asc", ascending), ("desc", list(reversed(ascending)))):
+            actual = []
+            after = None
+            for offset in (0, 2):
+                params = {"order": order, "limit": "2"}
+                if after is not None:
+                    params["after"] = after
+                response = await w.call("GET", route, params=params)
+                assert response.status_code == 200, response.text
+                page = response.json()
+                ids = [row["id"] for row in page["data"]]
+                assert ids == expected[offset:offset + 2]
+                assert page["first_id"] == ids[0] and page["last_id"] == ids[-1]
+                assert page["has_more"] is (offset == 0)
+                assert all(row["status"] == "completed" for row in page["data"]
+                           if row["id"] in (first, second))
+                actual.extend(ids)
+                after = page["last_id"]
+            assert actual == expected
+
+        # A completed durable video is already stored; reading and downloading
+        # it must not make a fresh submission or depend on the paused engine.
+        requests = len(w.engine.requests)
+        status = await w.call("GET", route + "/" + second)
+        assert status.status_code == 200, status.text
+        assert status.json()["id"] == second and status.json()["status"] == "completed"
+        content = await w.call("GET", route + "/" + second + "/content")
+        assert content.status_code == 200, content.text
+        assert content.headers["content-type"] == "video/mp4" and content.content[4:8] == b"ftyp"
+        assert len(w.engine.requests) == requests
+        deletion = await w.call("DELETE", route + "/" + second)
+        assert deletion.status_code == 200, deletion.text
+        assert deletion.json() == {"id": second, "object": "video.deleted", "deleted": True}
+        remaining = await w.call("GET", route, params={"order": "asc"})
+        assert remaining.status_code == 200, remaining.text
+        assert [row["id"] for row in remaining.json()["data"]] == ascending[:-1]
+        # Reading and deleting must not undo the pause or change its user-facing error.
+        assert await refused() == refusal_before
+
+    run(tmp_path, exercise)

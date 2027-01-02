@@ -50,6 +50,8 @@ def flag(argv: list[str], name: str) -> str | None:
 
 
 def auth_status(plan: dict) -> int:
+    if plan.get("status_delay"):
+        time.sleep(plan["status_delay"])
     auth = {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "max", **plan.get("auth", {})}
     print(json.dumps({**auth, "apiProvider": "firstParty", "email": EMAIL, "orgId": "org-private-1",
                       "orgName": "Private Org", "configDirectory": str(HOME)}, indent=2))
@@ -88,6 +90,9 @@ def run(argv: list[str], plan: dict) -> int:
                           "rate_limits": None if os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") else plan.get("rate_limits")}
             emit({"type": "control_response", "response": {"subtype": "success", "request_id": line["request_id"],
                   "response": answer}})
+            if plan.get("control_tail_bytes"):
+                sys.stdout.write(" " * int(plan["control_tail_bytes"]))
+                sys.stdout.flush()
             if plan.get("hang_after_initialize"):
                 time.sleep(600)
             lines.pop()

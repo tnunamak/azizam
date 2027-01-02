@@ -189,3 +189,52 @@ def test_the_run_of_a_job_keeps_its_copies_under_the_job(monkeypatch):
     monkeypatch.setattr(port, "read_media", read)
     staged = asyncio.run(port._stage_media(SimpleNamespace(job_id="job"), engine, lambda: None))
     assert engine_inputs._OF_JOB == {"job": set(staged.values())} and len(set(staged.values())) == 2
+
+
+def test_a_file_deleted_from_the_library_takes_its_copies_but_none_that_is_needed(tmp_path):
+    folder, source = tmp_path / "input", tmp_path / "picture.png"
+    folder.mkdir()
+    source.write_bytes(b"x")
+    done, on_its_way, of_a_job, old = _copy(folder), _copy(folder), _copy(folder), _copy(folder, age_s=engine_inputs.DONE_S * 2)
+    other, by_hand = _copy(folder, age_s=engine_inputs.DONE_S * 2), folder / "picture.png"
+    other.write_bytes(b"y")
+    os.utime(other, (time.time() - engine_inputs.DONE_S * 2,) * 2)
+    by_hand.write_bytes(b"x")
+    for copy in (done, of_a_job):
+        engine_inputs.sent(json.dumps({"image": copy.name}))
+    engine_inputs.keep_for("a", [of_a_job.name])
+    assert engine_inputs.remove_unused(folder, IDLE) == []
+    assert engine_inputs.let_go_equal(folder, source)
+    assert set(engine_inputs.remove_unused(folder, IDLE)) == {done.name, old.name}
+    assert all(path.exists() for path in (on_its_way, of_a_job, other, by_hand, source))
+    assert not engine_inputs.let_go_equal(folder, tmp_path / "gone.png")
+
+
+def test_deleting_a_library_file_starts_a_pass_at_once(tmp_path, monkeypatch):
+    folder, source = tmp_path / "input", tmp_path / "picture.png"
+    folder.mkdir()
+    source.write_bytes(b"x")
+    copy = _copy(folder)
+    engine_inputs.sent(json.dumps({"image": copy.name}))
+    monkeypatch.setattr(proxy, "_adapter_engine_local", lambda: True)
+    monkeypatch.setattr(host_memory_admission, "engine_inputs_dir", lambda: folder)
+    monkeypatch.setattr(proxy, "asset_cache_path", lambda _asset_id: source)
+    passed = []
+
+    async def scenario():
+        done = asyncio.Event()
+
+        async def sweep():
+            passed.append(engine_inputs.remove_unused(folder, IDLE))
+            done.set()
+
+        monkeypatch.setattr(proxy, "_remove_unused_engine_inputs", sweep)
+        loop = asyncio.create_task(proxy._engine_input_sweep_loop())
+        await asyncio.sleep(0)
+        await asyncio.to_thread(proxy._forget_engine_copies, "img_x", {})
+        await asyncio.wait_for(done.wait(), 5)
+        loop.cancel()
+        await asyncio.gather(loop, return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert passed == [[copy.name]] and proxy._ENGINE_INPUT_SWEEP_WAKE is None

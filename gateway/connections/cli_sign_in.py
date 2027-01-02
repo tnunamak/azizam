@@ -109,9 +109,15 @@ async def read_status(kind: SubscriptionKind, handle: RunnerHandle) -> dict[str,
         raw = await asyncio.wait_for(process.stdout.read(_STATUS_LIMIT), STATUS_TIMEOUT_SECONDS)
         await asyncio.wait_for(process.wait(), STATUS_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        process.kill()
-        await process.wait()
         raise unavailable from None
+    finally:
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)      # its own session: a helper it started goes too
+            except ProcessLookupError:
+                pass
+        await _discard_output(process.stdout)
+        await process.wait()
     try:
         answer = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeError):
@@ -148,21 +154,30 @@ class LoginProcess:
             self.deadline.cancel()
         if self.drain is None:
             self.drain = asyncio.create_task(_discard_output(self.process.stdout))
-        if self.process.returncode is None:
-            try:
-                os.killpg(self.process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                await asyncio.wait_for(self.process.wait(), 2)
-            except asyncio.TimeoutError:
+        try:
+            if self.process.returncode is None:
+                try:
+                    os.killpg(self.process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(self.process.wait(), 2)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            if self.process.returncode is None:
                 try:
                     os.killpg(self.process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-        await self.process.wait()
-        if self.drain is not None:
-            await self.drain
+            self.process.stdin.close()
+            await self.process.wait()
+            if self.drain is not None:
+                await self.drain
+            try:
+                await self.process.stdin.wait_closed()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
 
 async def _discard_output(stream) -> None:
