@@ -531,6 +531,8 @@ class RequestLoadedMetadataTests(unittest.TestCase):
         self.assertEqual(activation.model, QWEN_PATH)
         # The selector's observation names the declaration through the loaded path.
         self.assertEqual(proxy._declarations_for_loaded_model("kobold", QWEN_PATH), {"private-public"})
+        # A plan that may not start models can still name the loaded one by its public name.
+        self.assertIn("private-public", asyncio.run(proxy._current_loaded_llm_model_ids()))
         self.assertEqual(asyncio.run(proxy._model_list_served_declarations()), {"private-public"})
 
     def _served(self, *, headers=None, path="/v1/models"):

@@ -16186,6 +16186,7 @@ async def _current_loaded_llm_model_ids() -> set[str]:
                 loaded_model_id=basename,
             )
         )
+        ids.update(_declarations_for_loaded_model(backend, loaded_path))
     return {item for item in ids if item}
 
 

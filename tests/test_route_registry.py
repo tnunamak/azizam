@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from tests.registry_test_helpers import seed_registry_document
 from gateway import route_registry, service_registry
 
@@ -110,3 +112,22 @@ def test_route_registry_backfills_builtin_route_facts_for_older_db_records() -> 
         "openai.chat",
         "chat.completions",
     )
+
+
+def test_a_builtin_frontend_stored_by_an_earlier_release_uses_the_shipped_routes() -> None:
+    shipped = service_registry.release_registry()
+    stored = json.loads(json.dumps(shipped))
+    for frontend in stored["protocol_frontends"].values():
+        # An earlier release knew fewer routes and fewer facts about each of them.
+        frontend["registered_routes"] = [
+            {key: route[key] for key in ("path", "canonical", "alias", "methods") if key in route}
+            for route in (frontend.get("registered_routes") or [])[:1]
+        ]
+
+    for facts in (
+        route_registry.azizam_policy,
+        route_registry.runtime_route_policy,
+        route_registry.canonical_protocol_route_aliases,
+    ):
+        assert facts(registry=shipped)
+        assert facts(registry=stored) == facts(registry=shipped)
