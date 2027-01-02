@@ -270,12 +270,13 @@ def test_protocol_view_uses_declared_paths_and_separate_control_metadata(tmp_pat
             'unload': description.Operation('unload', 'control', request=description.RequestSpec('DELETE', '/models/{model}')),
         },
     )
+    catalog = load_engine_catalog()      # it reads the shipped descriptions, so before they are replaced
     monkeypatch.setattr(description, 'load_registry', lambda: {doc.id: doc})
     saved = record(connection={
         'dispatch': 'protocol', 'protocol': doc.id, 'transport': 'http', 'address': 'http://127.0.0.1:8080/native',
         'credentials': {'control': {'secret_ref': 'opaque-control-reference', 'origin': 'http://127.0.0.1:9090', 'header': 'X-Control'}},
     })
-    shown = engine_admin.engine_view(load_engine_catalog(), saved, db_path=tmp_path / 'admin.db')
+    shown = engine_admin.engine_view(catalog, saved, db_path=tmp_path / 'admin.db')
     operations = shown['request_path']['operations']
     assert [(row['capability'], row['method'], row['url']) for row in operations] == [
         ('chat', 'POST', 'http://127.0.0.1:8080/native/api/chat'),
@@ -290,9 +291,10 @@ def test_protocol_view_uses_declared_paths_and_separate_control_metadata(tmp_pat
 
 def test_missing_protocol_description_shows_no_guessed_destination(tmp_path, monkeypatch):
     from gateway.engine_protocol import description
+    catalog = load_engine_catalog()      # it reads the shipped descriptions, so before they are replaced
     monkeypatch.setattr(description, 'load_registry', lambda: {})
     saved = record(connection={'dispatch': 'protocol', 'protocol': 'missing-test', 'address': 'http://127.0.0.1:8080'})
-    shown = engine_admin.engine_view(load_engine_catalog(), saved, db_path=tmp_path / 'admin.db')
+    shown = engine_admin.engine_view(catalog, saved, db_path=tmp_path / 'admin.db')
     assert shown['request_path']['operations'] == [] and shown['request_path']['url'] == ''
     assert any(item['code'] == 'engine_protocol_unavailable' for item in shown['attention'])
     assert shown['v2']['connection']['credentials'] == {'inference': None, 'control': None}
