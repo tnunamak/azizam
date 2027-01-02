@@ -14,7 +14,7 @@ engine side were measured per clip (October 2026, RTX 3090).
 | Still subject: portrait, animal, landscape, product | Loops on one picture: `still-minute` (LTX 2.5), or `still-minute-fine` (MiniMax H3) | Built. `still-minute` has made a 66-second film; the first run of the other is open. Only `still-minute` is offered unless you name the other |
 | One person who speaks or sings to a sound | The same loop, each clip moved by its own part of the sound: `voice-minute`, `voice-minute-fine` | Built, not offered unless you name them (`offered: false`). First run open; lips are the risk |
 | Movement: a walk, a ride, a camera that travels | None that works unattended today | Not built. One candidate, see below |
-| A film with cuts | Shots made separately from one master picture, then hard cuts: `film-with-cuts` | Built, not offered unless you name it (`offered: false`). No run on a graphics card yet; people report "watchable, not flawless", with retakes chosen by hand |
+| A film with cuts | Shots made separately from one master picture, then hard cuts: `film-with-cuts` | Built, not offered unless you name it (`offered: false`). One film made (1 January 2027), see below; people report "watchable, not flawless", with retakes chosen by hand |
 
 ## Why a loop on one picture
 
@@ -240,6 +240,11 @@ story, because no shot has to come back to where it began.
 5. **A restart goes on where it stopped** and makes nothing twice: the plan, the pictures and the clips stay in the
    job folder, and a repeated order is the same gateway job. Cancel works at every step. Pictures and clips leave
    the Library as they do today, as soon as they are kept here; only the finished film stays there.
+
+The first film (1 January 2027, a potter at a bench, ten shots): person, clothes and room held in all ten, the hands really
+worked, and nobody new came in. The weak point is the variety of views: of nine edits only the one from above changed the
+side of the camera, and "a close-up" or "from her right side" stayed near the master. Other words for the camera ("photograph
+from a new camera position") gave the same pictures in four tries, so the words are not the lever.
 
 What it rests on: one edit of a clean master kept the person in 11 of 12 tries in published tests, while edits of
 edits failed, and separate shots cannot hand an error on. The likeliest wrong assumption is that the edit keeps face
