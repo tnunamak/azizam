@@ -272,8 +272,10 @@ def _chat_tool(tool: Any) -> dict[str, Any]:
     out = {"type": "function", "name": function.get("name"), "parameters": function.get("parameters") or {"type": "object"}}
     if function.get("description"):
         out["description"] = function["description"]
-    if "strict" in function:
-        out["strict"] = function["strict"]
+    # Left out means "not strict" in Chat Completions and Messages, but "strict" in Responses, where the model must then
+    # fill in every optional field. So the caller's meaning is always written out.
+    strict = function.get("strict")
+    out["strict"] = False if strict is None else strict
     return out
 
 

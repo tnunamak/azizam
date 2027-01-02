@@ -349,7 +349,7 @@
     {
       "path": "gateway/engine_protocol/jobs.py",
       "function": "_run",
-      "source_sha256": "35b0affa4db0723564c4d7299d0ba64283f7471cc0ae6d07288b56fabc6e5209",
+      "source_sha256": "b6b754b585e970fc2b1a671cfcc91f90a2f66a54550185bca418838e3ab460d0",
       "call": "append_event",
       "event": "'attempt'",
       "access": "content:job:read"
