@@ -660,7 +660,7 @@
         "shared_frames": 0,
         "fade_frames": 4,
         "even_sound_db": 6,
-        "lift_sound": {"from_db": -50, "to_db": -26, "most_db": 18},
+        "level_sound": {"to_lufs": -22, "most_db": 26, "from_lufs": -60, "peak_db": -1},
         "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
       }
     }
