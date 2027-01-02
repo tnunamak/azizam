@@ -69,7 +69,10 @@ class LongVideoEngine(SmellEngine):
 
 
 @pytest.fixture
-def rig(owner, gateway, fake_upstreams):  # noqa: F811 - fixtures
+def rig(owner, gateway, fake_upstreams, monkeypatch, tmp_path):  # noqa: F811 - fixtures
+    import proxy
+    # Every test here stores the same picture. In the checkout's own folder another worker could overwrite its owners.
+    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", tmp_path / "images")
     client, _, owner_id, plan_id = owner
     app_id, key = app_and_key(client, owner_id, plan_id, name="video-app")
     engine = LongVideoEngine()
