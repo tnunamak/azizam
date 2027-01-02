@@ -14,7 +14,7 @@ engine side were measured per clip (October 2026, RTX 3090).
 | Still subject: portrait, animal, landscape, product | Loops on one picture: `still-minute` (LTX 2.5), or `still-minute-fine` (MiniMax H3) | Built. `still-minute` has made a 66-second film; the first run of the other is open. Only `still-minute` is offered unless you name the other |
 | One person who speaks or sings to a sound | The same loop, each clip moved by its own part of the sound: `voice-minute`, `voice-minute-fine` | Built, not offered unless you name them (`offered: false`). First run open; lips are the risk |
 | Movement: a walk, a ride, a camera that travels | None that works unattended today | Not built. One candidate, see below |
-| A film with cuts | Shots made separately from one master picture, then hard cuts: `film-with-cuts` | Built, not offered unless you name it (`offered: false`). No run on a graphics card yet; people report "watchable, not flawless", with retakes chosen by hand |
+| A film with cuts | Shots made separately from one master picture, then hard cuts: `film-with-cuts` | Built, not offered unless you name it (`offered: false`). One film made (1 January 2027), see below; people report "watchable, not flawless", with retakes chosen by hand |
 
 ## Why a loop on one picture
 
@@ -80,7 +80,7 @@ Without `offer` in its config the service offers `still-minute` only. The others
 | First kept frame and last frame against the picture | 9 | yes |
 | Last frame against the clip's own first one (the join that a viewer sees) | 4 | yes |
 | The place of the last frame that differs most (an eighth of the picture each way) | 30 | no |
-| Top, left and right border since the first frame (something comes into the picture) | 8 | no |
+| Top, left and right border since the first frame (something comes into the picture) | 14 | no |
 | Movement: farthest from the clip's own first frame | at least 1.2 | no |
 | Change of the mean red, green or blue since the first frame | 8 | no |
 | Farthest moment from the picture | at most 20 (keeps the framing) | yes |
@@ -92,7 +92,8 @@ Without `offer` in its config the service offers `still-minute` only. The others
    darker than the picture, the same in each clip. Against the picture a clip reads 4.3 to 4.8, but its end reads only 1.5 to 1.9
    against its own start, and that is what a viewer sees at a join. The farthest moment read 5 to 10; another picture reads 21.
    In six tries a lock of hair or a curtain came in from outside; the border then read 15 to 98, and at most 4.5 in all other clips.
-   Its cause was the words ("a strand of her hair shifts"): every seed overdid it. So a new try takes the words of a part that
+   Steam from a cup that leaves at the top reads 9 to 13 (1 January 2027) and is no fault, so the limit is 14.
+   The cause of the hair was the words ("a strand of her hair shifts"): every seed overdid it. So a new try takes the words of a part that
    passed, and the model that writes the words is told to leave hair, curtains, cloth and hands
    alone ("her fingers tighten a touch" became a thumbs-up, which no check sees). MiniMax H3 has no film yet. Known to pass today: a face or another small place that changes in mid-clip, a flash of three frames or more,
    and the join in the finished file, which is measured only for its length. The flash check holds one frame against its two
@@ -118,6 +119,8 @@ Without `offer` in its config the service offers `still-minute` only. The others
    middle one. A given sound is laid over the whole untouched, nothing is cut there because its length must not change, and the picture
    ends half a second after it. A clip without sound gets silence. More than
    12 clips are joined in groups first, without loss, so that memory does not grow with the length.
+   Then the whole video is made up to 18 dB louder, towards a mean of -26 dB (`join.lift_sound`): LTX 2.5 makes a mountain stream at
+   -42 dB, which nobody hears. Below -50 dB there is only room noise, and the video stays as it is.
    An engine that is away, full or stopped says nothing about a clip: the service waits, up to six hours, and uses no try. Waiting
    behind other people's work does not count against a clip either. If Azizam itself restarts, the next one follows the same job.
 8. **Encode** once: H.264, crf 16, AAC 256 kbit/s, ready for streaming, with a comment in the file that a machine made it. The file is called ready only when it has exactly the
@@ -221,19 +224,27 @@ story, because no shot has to come back to where it began.
    named in its report — so a person can look at them before the long part runs. Turning the setting off and sending
    the same request again makes the pictures again, because the recipe is part of what makes a request the same one.
 3. **One clip per shot**, starting on that shot's picture, with no end picture. The checks are the loop's checks
-   without the ones that compare the end with the picture, which a shot must not pass. Two limits differ: movement is
+   without the ones that compare the end with the picture, which a shot must not pass, and without the one for the border:
+   in the first film (1 January 2027) it took every arm and every move of the camera for something from outside, and 18 of 28
+   clips were made for nothing. Two limits differ: movement is
    a hard fault, because a shot that does not move is the one thing this chain exists to avoid, and the farthest
    moment may go much farther from the picture, because a person who walks leaves the framing on purpose. A bad clip
    is made again with another seed, up to the recipe's tries. A shot with soft faults only keeps its best try, faults
    named; a shot that stays bad is left out if the film still reaches the ordered length, and the report names it and
-   why. If too many shots are left out, the job ends in plain words and keeps the good shots.
+   why. The shots that the length does not need wait until last (`shots.spares_last`), those whose picture is most like the shot
+   beside them first, and are made only when another one fails. If too many shots are left out, the job ends in plain words and keeps the good shots.
 4. **Hard cuts**, one length exact to the frame: the kept frames of the shots that are in the film, no frame shared
-   and none blended. One quiet sound bed under the whole: each clip's own sound at an even loudness, as in a loop,
+   and none blended. The natural sound of the place under the whole: each clip's own sound at an even loudness, as in a loop,
    faded over a few frames at each cut so the bed does not click. A clip without sound gets silence. The file is
    called ready only when it has exactly the expected frames and a sound of the same length.
 5. **A restart goes on where it stopped** and makes nothing twice: the plan, the pictures and the clips stay in the
    job folder, and a repeated order is the same gateway job. Cancel works at every step. Pictures and clips leave
    the Library as they do today, as soon as they are kept here; only the finished film stays there.
+
+The first film (1 January 2027, a potter at a bench, ten shots): person, clothes and room held in all ten, the hands really
+worked, and nobody new came in. The weak point is the variety of views: of nine edits only the one from above changed the
+side of the camera, and "a close-up" or "from her right side" stayed near the master. Other words for the camera ("photograph
+from a new camera position") gave the same pictures in four tries, so the words are not the lever.
 
 What it rests on: one edit of a clean master kept the person in 11 of 12 tries in published tests, while edits of
 edits failed, and separate shots cannot hand an error on. The likeliest wrong assumption is that the edit keeps face

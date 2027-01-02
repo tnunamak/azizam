@@ -120,6 +120,8 @@ def check_recipe(recipe: dict[str, Any], where: str) -> None:
         refuse("shots.picture_min_spread must be a finite number, zero or more")
     if not isinstance(shots.get("stop_after_pictures"), bool):
         refuse("shots.stop_after_pictures is true or false")
+    if not isinstance(shots.get("spares_last", False), bool):
+        refuse("shots.spares_last is true or false")
 
 
 def read_shot_list(answer: str, recipe: dict[str, Any], planned: int, ordered_frames: int) -> list[dict[str, Any]]:
@@ -186,15 +188,47 @@ def maker_class(host: Any) -> type:
             self._report_file(plan)
             if self.recipe["shots"]["stop_after_pictures"]:
                 raise host.Refusal(409, "pictures_ready", PICTURES_READY)
-            for index in range(len(plan["clips"])):
+            self._set_spares(plan)
+            while (index := self._next_clip(plan)) is not None:
                 self.stop()
-                if plan["clips"][index]["use"] is None and not plan["clips"][index].get("dropped"):
-                    self._clip_shot(plan, index)
-                    self._still_possible(plan)
+                self._clip_shot(plan, index)
+                self._still_possible(plan)
             self._still_possible(plan)
             film = self._join_shots(plan)
             self._report_file(plan)
             return film
+
+        def _set_spares(self, plan: dict[str, Any]) -> None:
+            """With ``spares_last``, the shots the ordered length does not need are made only when another one fails: those
+            whose picture is most like the shot before or after it, because two such shots in a row look like a mistake."""
+            shots = plan["clips"]
+            if not self.recipe["shots"].get("spares_last") or any("spare" in shot for shot in shots):
+                return
+            left = [index for index, shot in enumerate(shots) if not shot.get("dropped")]
+            stills = {index: self.pictures.small(self.config.ffmpeg, self.folder / shots[index]["picture_file"], 96, 72) for index in left}
+            number = 0
+            while len(left) > 2:
+                def likeness(at: int) -> float:
+                    return min(checks.distance(stills[left[at]], stills[left[beside]]) for beside in (at - 1, at + 1) if beside < len(left))
+
+                at = min(range(1, len(left)), key=likeness)  # the first shot is the person's own picture and stays
+                if sum(shots[index]["kept"] for index in left if index != left[at]) < plan["ordered_frames"]:
+                    break
+                number += 1
+                shots[left.pop(at)]["spare"] = number
+            for shot in shots:
+                shot.setdefault("spare", 0)
+            host.write_json(self.folder / "plan.json", plan)
+
+        def _next_clip(self, plan: dict[str, Any]) -> int | None:
+            """The next shot without a clip, in the order of the film; a spare one, the least alike first, only while the
+            film is too short without it."""
+            waiting = [index for index, shot in enumerate(plan["clips"]) if shot["use"] is None and not shot.get("dropped")]
+            needed = [index for index in waiting if not plan["clips"][index].get("spare")]
+            if needed:
+                return needed[0]
+            made = sum(shot["kept"] for shot in plan["clips"] if shot["use"] is not None)
+            return max(waiting, key=lambda index: plan["clips"][index]["spare"]) if waiting and made < plan["ordered_frames"] else None
 
         def _reconcile(self, plan: dict[str, Any]) -> None:
             """After a failure the same request comes back with new seeds for the shots that failed (the server's
@@ -458,7 +492,8 @@ def maker_class(host: Any) -> type:
                     "pictures": [shot["picture_file"] for shot in clips if shot.get("picture_file")],
                     "shots": [{"part": index + 1, "seconds": round(shot["kept"] / self.fps, 2),
                                "framing": shot["framing"], "picture": shot.get("picture_file"),
-                               "clip": shot["use"], "dropped": bool(shot.get("dropped"))}
+                               "clip": shot["use"], "dropped": bool(shot.get("dropped")),
+                               "not_needed": bool(shot.get("spare")) and shot["use"] is None}
                               for index, shot in enumerate(clips)],
                     "ordered_seconds": round(plan["ordered_frames"] / self.fps, 2),
                     "length_seconds": round(sum(shot["kept"] for shot in used) / self.fps, 2)}

@@ -246,6 +246,21 @@ def test_the_recipe_can_stop_after_the_pictures_for_a_person_to_look_at(tmp_path
         assert json.loads((folder / "report.json").read_text())["pictures"] == body["report"]["pictures"]
 
 
+def test_a_shot_the_length_does_not_need_is_made_only_when_another_one_fails(tmp_path, picture, subtests):
+    """1 January 2027: the first film came out at 76 seconds for 60 ordered, with two shots of the same view in a row."""
+    recipe = copy.deepcopy(FILM)
+    recipe["shots"]["spares_last"] = True
+    for says, script, not_needed, orders in [("all good", {}, 2, 3), ("one fails", {4: "frozen", 5: "frozen"}, 1, 5)]:
+        with subtests.test(says), ShotGateway() as gateway, running(tmp_path / says, gateway, recipe) as client:
+            gateway.script = script
+            body = wait(client, job_of(submit(client, picture)))
+            assert body["state"] == "ready", body
+            report = body["report"]
+            assert (report["ready"], len(clips(gateway)), report["length_seconds"]) == (3, orders, round(3 * FRAMES / FPS, 2))
+            assert sum(shot["not_needed"] for shot in report["shots"]) == not_needed
+            assert not report["shots"][0]["not_needed"]
+
+
 def test_too_few_good_shots_fail_in_plain_words_and_the_same_request_goes_on(tmp_path, picture):
     with ShotGateway() as gateway, running(tmp_path, gateway) as client:
         gateway.script = dict.fromkeys(range(4, 10), "frozen")  # the first three shots never move, either try
