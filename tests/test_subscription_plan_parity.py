@@ -347,6 +347,28 @@ def test_messages_strict_tools_reach_the_plan(plan):
     assert chat.bodies[0]["tools"] == [{"type": "function", "name": "lookup", "parameters": schema, "strict": True}]
 
 
+@pytest.mark.parametrize("said", [{}, {"strict": None}, {"strict": False}], ids=["left-out", "null", "false"])
+def test_a_tool_not_marked_strict_keeps_its_optional_fields_optional_on_the_plan(plan, said):
+    # Responses reads a missing "strict" as strict: the model then invents a value for every optional field.
+    from gateway.protocols import anthropic
+    service, chat, ident, access = plan
+    schema = {"type": "object", "properties": {"action": {"type": "string"}, "place": {"type": "string"}}, "required": ["action"]}
+    user = [{"role": "user", "content": "find my appointment"}]
+    send(service, ident, access, "chat", {"model": MODEL, "messages": user, "tools": [
+        {"type": "function", "function": {"name": "calendar", "parameters": schema, **said}}]})
+    send(service, ident, access, "chat", anthropic.messages_request_to_canonical({
+        "model": MODEL, "max_tokens": 100, "messages": user, "tools": [{"name": "calendar", "input_schema": schema, **said}]}))
+    wanted = [{"type": "function", "name": "calendar", "parameters": schema, "strict": False}]
+    assert [body["tools"] for body in chat.bodies] == [wanted, wanted]
+
+
+def test_a_responses_caller_keeps_the_default_of_responses_for_strict(plan):
+    service, chat, ident, access = plan
+    tool = {"type": "function", "name": "calendar", "parameters": {"type": "object", "properties": {}}}
+    send(service, ident, access, "responses", {"model": MODEL, "input": [{"role": "user", "content": "hi"}], "tools": [tool]})
+    assert chat.bodies[0]["tools"] == [tool]
+
+
 def test_references_stay_local_to_each_plan_schema(plan):
     service, chat, ident, access = plan
     schema = {"type": "object", "$defs": {"label": {"type": "string"}},
