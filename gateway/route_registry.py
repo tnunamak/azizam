@@ -45,6 +45,14 @@ def _shadows_a_builtin(record: Mapping[str, Any], seed_frontends: Mapping[str, A
     return isinstance(seed, Mapping) and seed.get("source") == "builtin" and record.get("source") != "builtin"
 
 
+def _with_shipped_routes(record: dict[str, Any], seed_frontends: Mapping[str, Any]) -> dict[str, Any]:
+    """A builtin's routes ship with the code, so a list stored by an earlier release never stands in for them."""
+    seed = seed_frontends.get(str(record.get("id") or ""))
+    if not (isinstance(seed, Mapping) and seed.get("source") == "builtin"):
+        return record
+    return {**record, "registered_routes": copy.deepcopy(seed.get("registered_routes") or [])}
+
+
 def protocol_frontend_records(
     *,
     registry: Mapping[str, Any] | None = None,
@@ -55,7 +63,9 @@ def protocol_frontend_records(
         {},
     )
     return [
-        copy.deepcopy(dict(seed_frontends[str(record["id"])])) if _shadows_a_builtin(record, seed_frontends) else record
+        copy.deepcopy(dict(seed_frontends[str(record["id"])]))
+        if _shadows_a_builtin(record, seed_frontends)
+        else _with_shipped_routes(record, seed_frontends)
         for record in _stored_frontend_records(registry=registry, seed_frontends=seed_frontends)
     ]
 
@@ -72,8 +82,8 @@ def mount_frontend_records(
     row existed still mounts it. A builtin seed the stored registry lacks is added. A stored record
     that claims ``builtin`` for an id the seed does not hold is demoted to a package row, so the
     claim never unlocks a privileged translator. A stored record that is not a builtin but takes a
-    builtin's id is set aside (``mount_problem``): the seed mounts, and the record is reported. Projections (aliases, policies) keep reading the
-    stored records, as they did before.
+    builtin's id is set aside (``mount_problem``): the seed mounts, and the record is reported. Projections (aliases,
+    policies) read a builtin's routes from the seed too, through ``protocol_frontend_records``.
     """
     seed_frontends = service_registry.load_seed_catalogs(proxy_config or {}).get("protocol_frontends", {})
     records: list[dict[str, Any]] = []
@@ -91,7 +101,7 @@ def mount_frontend_records(
         seed = seed_frontends.get(frontend_id)
         if record.get("source") == "builtin":
             if isinstance(seed, Mapping) and seed.get("source") == "builtin":
-                record = {**record, "registered_routes": copy.deepcopy(seed.get("registered_routes") or [])}
+                record = _with_shipped_routes(record, seed_frontends)
                 if "strictness" in seed:
                     record["strictness"] = seed["strictness"]
             else:
