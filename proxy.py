@@ -19548,6 +19548,20 @@ def _edge_takes_usage_ask(snapshot, edge, surface: str) -> bool:
     return surface == "chat" and model_routes.route_step(snapshot.services, edge).kind == "local"
 
 
+async def _listed_model_meant(request: Request, auth_context: AuthContext, name: Any) -> str | None:
+    """The one model that this caller's list shows under almost the same name, such as a dot where the name has a hyphen.
+
+    Asked only when a name rule is about to send an unknown name to another model, which nobody would notice."""
+    snapshot = registry_snapshot.snapshot_of(request, GATEWAY_REGISTRY_PROVIDER)
+    near = stable_aliases.same_name_written_differently(name, (
+        row.get("id") for service in snapshot.services.values()
+        for row in model_routes.model_records(service.get("config") or {}) if row.get("execution_only") is not True))
+    if len(near) != 1:
+        return None
+    shown = await asyncio.to_thread(_category_entry_visible, auth_context, {"id": near[0]})
+    return near[0] if shown else None
+
+
 async def _model_route_response(request: Request, auth_context: AuthContext, body: Mapping[str, Any], *, surface: str) -> Response | None:
     """Declared groups/pins enter one dispatcher before either legacy executor."""
     snapshot = registry_snapshot.snapshot_of(request, GATEWAY_REGISTRY_PROVIDER)
@@ -38537,6 +38551,11 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
         )
     except stable_aliases.AliasUnavailableError as exc:
         return model_compatibility_error(exc)
+    if chat_alias is not None and chat_alias.layer == "openai" and request_path == "/v1/chat/completions":
+        meant = await _listed_model_meant(request, auth_context, parsed_body.get("model"))
+        if meant is not None:
+            return model_compatibility_error(ModelCompatibilityError(
+                f"There is no model '{parsed_body['model']}'. Did you mean '{meant}'?", code="model_not_found"))
     request.state.provider_requested_model = str(parsed_body.get("model") or "")
     requested_alias_name: str | None = None
     if chat_alias is not None:
