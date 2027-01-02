@@ -279,7 +279,7 @@
         "accept": "*/*",
         "accept-encoding": "gzip, deflate, br",
         "connection": "keep-alive",
-        "content-length": "288",
+        "content-length": "321",
         "content-type": "multipart/form-data; boundary=<boundary>",
         "host": "comfy.fk.test"
       },
