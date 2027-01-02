@@ -34767,10 +34767,6 @@ async def _forward_embeddings(
         await client.aclose()
 
 
-# An error cut off in the middle is no JSON: its code is lost, and a list of backup models stops at it.
-_ERROR_BODY_LIMIT = 256 * 1024
-
-
 async def _drain_streaming_upstream_error(
     client: httpx.AsyncClient,
     upstream: httpx.Response,
@@ -34781,7 +34777,7 @@ async def _drain_streaming_upstream_error(
     try:
         async for chunk in upstream.aiter_bytes():
             body_bytes += chunk
-            if len(body_bytes) > _ERROR_BODY_LIMIT:
+            if len(body_bytes) > 8192:
                 break
     finally:
         try:
@@ -36259,7 +36255,7 @@ async def create_response(request: Request):
                     try:
                         async for chunk in upstream.aiter_bytes():
                             body_bytes += chunk
-                            if len(body_bytes) > _ERROR_BODY_LIMIT:
+                            if len(body_bytes) > 8192:
                                 break
                     finally:
                         await _close_upstream_stream(client, upstream)

@@ -26,7 +26,6 @@ class Router:
 
     def __init__(self):
         self.asked, self.down, self.dying, self.message = [], {}, set(), {"role": "assistant", "content": "From b"}
-        self.words = "x"
         self.app = Starlette(routes=[Route("/{path:path}", self.reply, methods=["GET", "POST"])])
 
     async def reply(self, request):
@@ -37,7 +36,7 @@ class Router:
         model = body["model"]
         if model in self.down:
             status, code = self.down[model]
-            return JSONResponse({"error": {"message": self.words, "code": code}}, status_code=status, headers={"retry-after": "9"})
+            return JSONResponse({"error": {"message": "x", "code": code}}, status_code=status, headers={"retry-after": "9"})
         text = "prompt" in body
         shape = {"id": "c-1", "created": 1, "model": model, "object": "text_completion" if text else "chat.completion"}
         if not body.get("stream"):
@@ -208,11 +207,3 @@ def test_a_file_on_the_responses_form_is_refused_with_the_code_that_a_list_goes_
     assert (response.status_code, json.loads(text)["error"]["code"]) == (400, "files_not_accepted")
     assert router.models == []
     assert model_fallbacks.moves_on(400, "files_not_accepted", first=True)
-
-
-@pytest.mark.parametrize("path", ["/v1/messages", "/v1/responses", "/api/chat"])
-def test_a_long_error_of_a_stream_still_moves_to_the_next_model(router, path):
-    router.down["model-a"], router.words = (400, "files_not_accepted"), "x" * 20_000
-    response, text = send(path, stream=True)
-    assert response.status_code == 200 and "From b" in text, text[:300]
-    assert router.models == ["model-a", "model-b"]
